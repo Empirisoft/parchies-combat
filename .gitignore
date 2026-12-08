@@ -4,3 +4,4 @@ obj/
 *.user
 preview.json
 settings.json
+artifacts/

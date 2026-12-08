@@ -40,34 +40,53 @@ Don't take our word for it:
 2. On the **DPS** page, get your upload key. It's shown once; keep it like a password. Getting a new one turns the
    old one off.
 3. Turn logging on in EverQuest: `/log on`.
-4. Build the client and save your key:
+4. Get the client: download `parchies-combat.exe` from the
+   [latest release](https://github.com/Empirisoft/parchies-combat/releases/latest) (64-bit Windows; nothing else
+   to install) and put it somewhere handy, such as your EverQuest folder. Or build it yourself (below).
+
+   Windows may say it "protected your PC", because the exe isn't signed: choose **More info**, then **Run anyway**.
+   To check your download is the published one, compare `Get-FileHash parchies-combat.exe` (in PowerShell) with
+   the SHA-256 on the release page.
+
+5. Open a command prompt in the folder with the exe, and save your key:
 
    ```
-   git clone https://github.com/Empirisoft/parchies-combat.git
-   cd parchies-combat
-   dotnet run --project src/ParchiesCombat -- setup <your key>
+   parchies-combat setup <your key>
    ```
 
-   You need the [.NET 10 SDK](https://dotnet.microsoft.com/download). To make a single exe instead:
-   `dotnet publish src/ParchiesCombat -c Release -r win-x64 --self-contained -p:PublishSingleFile=true`
-   (it lands in `src/ParchiesCombat/bin/Release/net10.0/win-x64/publish/`).
-
-5. Before a raid, start it watching your log:
+6. Before a raid, start it watching your log (Ctrl+C to stop):
 
    ```
-   parchies-combat watch "C:\EverQuest"
+   parchies-combat watch .
    ```
 
    Or send a raid afterwards:
 
    ```
-   parchies-combat preview "C:\EverQuest" --since 4h     (look first, if you like)
-   parchies-combat upload  "C:\EverQuest" --since 4h
+   parchies-combat preview . --since 4h     (look first, if you like)
+   parchies-combat upload  . --since 4h
    ```
+
+   The `.` means "this folder" (your EverQuest folder, if the exe is there): the log played most recently is used.
+   From anywhere else, give the folder instead, e.g. `"C:\EverQuest"`.
 
 Run `parchies-combat help` for every option. Logs are only accepted from **your own characters** (your claimed
 main and its alts on Parchies). Sending the same time span again replaces what you sent before, so nothing is ever
 counted twice.
+
+## Building it yourself
+
+You need the [.NET 10 SDK](https://dotnet.microsoft.com/download).
+
+```
+git clone https://github.com/Empirisoft/parchies-combat.git
+cd parchies-combat
+dotnet test
+dotnet publish src/ParchiesCombat -c Release -r win-x64 --self-contained -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -p:DebugType=none -o artifacts/win-x64
+```
+
+The exe is in `artifacts/win-x64`. That is the command the release exe is built with. Or skip the exe and run it
+straight from the source: `dotnet run --project src/ParchiesCombat -- <command>`.
 
 ## How the totals are agreed (in progress)
 
