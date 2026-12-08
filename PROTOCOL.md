@@ -1,0 +1,72 @@
+# Upload format, version 1
+
+What the client sends to Parchies. Anyone can write their own client from this.
+
+## Request
+
+```
+POST /api/combat/uploads
+Authorization: Bearer <upload key>
+X-Parchies-Client: parchies-combat/0.1.0
+Content-Type: application/json
+Content-Encoding: gzip        (optional, recommended)
+```
+
+```json
+{
+  "format": 1,
+  "client": "parchies-combat/0.1.0",
+  "logger": "Hogfather",
+  "server": "pq.proj",
+  "from": 1733700000,
+  "to": 1733703600,
+  "events": [
+    { "t": 1733700012, "k": "melee", "a": "Bob", "v": "slashes", "d": "a gnoll", "n": 25 },
+    { "t": 1733700013, "k": "nonmelee", "d": "a gnoll", "n": 120 },
+    { "t": 1733700013, "k": "slain", "a": "Bob", "d": "a gnoll" }
+  ]
+}
+```
+
+- `logger` is the character whose log it is: `Name` in `eqlog_Name_server.txt`. It must be one of the uploader's
+  own characters on Parchies (their claimed main or its alts), or the upload is refused.
+- `from` (included) and `to` (not included) are the span of time the upload covers, in Unix seconds UTC. Every
+  event's `t` is inside it. An upload **replaces** anything the same logger sent before for the same span, so
+  sending a raid again never counts it twice. An upload of more than 40,000 events is split into several uploads
+  with spans that don't overlap; a second is never split between two.
+- `t` is when the line was written, in Unix seconds UTC. The client converts from the PC's own time zone.
+- "You" in a log line becomes the logger's name.
+
+Answers are JSON. Success is `200 { "id": "...", "accepted": 1234, "message": "..." }`. Failure is an HTTP error
+with `{ "message": "..." }` (401: unknown or revoked key; 403: not your character; 400: bad upload).
+
+Limits: 40,000 events per upload; names, spells and zones up to 64 characters; times no more than 30 days old
+or 10 minutes ahead of the server's clock.
+
+## Events
+
+| `k` | Fields | From the log line |
+|---|---|---|
+| `melee` | `a` `v` `d` `n` | `Bob slashes a gnoll for 25 points of damage.` / `You crush a gnoll for 2 points of damage.` (as the logger, verb in the third person) / `A gnoll hits YOU for 7 points of damage.` (target is the logger) |
+| `nonmelee` | `d` `n` | `a gnoll was hit by non-melee for 120 points of damage.` / `You were hit by non-melee for 12 damage.` The game doesn't say whose. |
+| `dot` | `a` `d` `n` `s` | `a gnoll has taken 24 damage from your Choke.` (`a` is the logger) |
+| `slain` | `a` `d` | `a gnoll has been slain by Bob!` / `You have slain a gnoll!` / `You have been slain by a gnoll!` |
+| `died` | `d` | `a gnoll died.` / `You died.` |
+| `cast` | `a` `s` | `You begin casting Choke.` |
+| `interrupted` | `a` | `Your spell is interrupted.` |
+| `fizzle` | `a` | `Your spell fizzles!` |
+| `resist` | `a` `s` | `Your target resisted the Choke spell.` |
+| `zone` | `a` `o` | `You have entered West Freeport.` |
+| `pet` | `a` `o` | `Konab says 'My leader is Kayly.'` (`a` the pet, `o` the owner) |
+
+Melee verbs: hits, slashes, crushes, pierces, punches, kicks, bashes, backstabs, bites, claws, gores, mauls, stings,
+smashes, slams, strikes, rends, slices, shoots, frenzies on.
+
+No other line is ever used. A line with a quote mark (`'` or `"`) is always dropped, except the pet line above,
+which must match whole.
+
+## Known limits
+
+- An `/emote` can be written to look like a melee line, and everyone nearby sees it, so it would be corroborated.
+  The site has to check that hits are believable (per verb and level), not just confirmed.
+- Damage shields, procs and nukes all appear as `nonmelee`, with no caster.

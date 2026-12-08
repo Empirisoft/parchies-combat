@@ -1,0 +1,138 @@
+using System.IO.Compression;
+using System.Net;
+using System.Net.Http.Headers;
+using System.Text.Json;
+
+namespace ParchiesCombat;
+
+/// <summary>Sends uploads to Parchies: HTTPS, gzip, your key in the Authorization header.</summary>
+public sealed class Uploader : IDisposable
+{
+    /// <summary>An upload over this many events is split into several, each covering its own span of time.</summary>
+    public const int MaxEventsPerUpload = 40_000;
+
+    public static string ClientName => "parchies-combat/" + (typeof(Uploader).Assembly.GetName().Version?.ToString(3) ?? "0");
+
+    readonly HttpClient _http;
+    readonly string _key;
+
+    public Uploader(Settings settings)
+    {
+        if (string.IsNullOrWhiteSpace(settings.Key))
+        {
+            throw new UserError("No upload key yet. Get one from the DPS page on Parchies, then run:  parchies-combat setup <key>");
+        }
+        _key = settings.Key.Trim();
+        _http = new HttpClient { BaseAddress = new Uri(settings.Server.TrimEnd('/') + "/"), Timeout = TimeSpan.FromSeconds(100) };
+        _http.DefaultRequestHeaders.UserAgent.ParseAdd(ClientName);
+    }
+
+    /// <summary>The JSON exactly as it is sent (before gzip): what preview writes out.</summary>
+    public static byte[] Serialise(UploadBody body) => JsonSerializer.SerializeToUtf8Bytes(body);
+
+    public sealed record Answer(string? Id, int Accepted, string? Message);
+
+    public async Task<Answer> SendAsync(UploadBody body, CancellationToken cancel = default)
+    {
+        var json = Serialise(body);
+        using var gz = new MemoryStream();
+        using (var zip = new GZipStream(gz, CompressionLevel.Optimal, leaveOpen: true))
+        {
+            zip.Write(json);
+        }
+
+        using var request = new HttpRequestMessage(HttpMethod.Post, "api/combat/uploads");
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _key);
+        request.Headers.Add("X-Parchies-Client", ClientName);
+        request.Content = new ByteArrayContent(gz.ToArray());
+        request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
+        request.Content.Headers.ContentEncoding.Add("gzip");
+
+        HttpResponseMessage response;
+        try
+        {
+            response = await _http.SendAsync(request, cancel);
+        }
+        catch (HttpRequestException ex)
+        {
+            throw new UserError($"Couldn't reach {_http.BaseAddress}: {ex.Message}");
+        }
+        catch (TaskCanceledException) when (!cancel.IsCancellationRequested)
+        {
+            throw new UserError($"{_http.BaseAddress} took too long to answer.");
+        }
+
+        using (response)
+        {
+            var text = await response.Content.ReadAsStringAsync(cancel);
+            Answer? answer = null;
+            try
+            {
+                answer = JsonSerializer.Deserialize<Answer>(text, new JsonSerializerOptions(JsonSerializerDefaults.Web));
+            }
+            catch (JsonException)
+            {
+                // Not JSON (a proxy's error page): fall through to the status code.
+            }
+
+            if (response.IsSuccessStatusCode)
+            {
+                return answer ?? new Answer(null, body.Events.Count, null);
+            }
+            var message = answer?.Message ?? $"The site answered {(int)response.StatusCode} {response.ReasonPhrase}.";
+            if (response.StatusCode == HttpStatusCode.Unauthorized)
+            {
+                message += " Check your key on the DPS page and run setup again.";
+            }
+            throw new UserError(message);
+        }
+    }
+
+    /// <summary>
+    /// Splits a span's events into uploads of at most MaxEventsPerUpload, each covering its own part of the span.
+    /// A second is never split between two uploads, so their spans don't overlap.
+    /// </summary>
+    public static List<UploadBody> Split(LogFile log, long from, long to, IReadOnlyList<CombatEvent> events)
+    {
+        var bodies = new List<UploadBody>();
+        var start = 0;
+        var spanFrom = from;
+        while (true)
+        {
+            var end = Math.Min(start + MaxEventsPerUpload, events.Count);
+            if (end < events.Count)
+            {
+                // Back up to the start of the second the cut falls in.
+                var cutTime = events[end].Time;
+                while (end > start && events[end - 1].Time == cutTime)
+                {
+                    end--;
+                }
+                if (end == start)
+                {
+                    // One second with more events than an upload holds: not a real log.
+                    throw new UserError("Too many events in one second to upload.");
+                }
+            }
+
+            var spanTo = end < events.Count ? events[end].Time : to;
+            bodies.Add(new UploadBody
+            {
+                Client = ClientName,
+                Logger = log.Character,
+                Server = log.Server,
+                From = spanFrom,
+                To = spanTo,
+                Events = events.Skip(start).Take(end - start).ToList()
+            });
+            if (end >= events.Count)
+            {
+                return bodies;
+            }
+            start = end;
+            spanFrom = spanTo;
+        }
+    }
+
+    public void Dispose() => _http.Dispose();
+}
