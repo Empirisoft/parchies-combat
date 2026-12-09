@@ -83,6 +83,27 @@ An app moves to `version` when it's newer than its own, or, with `rollback`, whe
 only from `https://github.com/Empirisoft/parchies-combat/releases/download/` and refuses a download whose SHA-256
 isn't `sha256`.
 
+## Location
+
+```
+POST /api/combat/location
+Authorization: Bearer <upload key>
+X-Parchies-Client: parchies-combat/0.7.0
+Content-Type: application/json
+```
+
+```json
+{ "client": "parchies-combat/0.7.0", "logger": "Hogfather", "zone": "Vex Thal", "entered": 1733700000, "seen": 1733703600 }
+```
+
+Where a character is, sent while sending live unless "share my zone" is off: when they zone, when sending starts
+(the zone found by reading back through the log), and every 60 seconds while their log has had a line in the last
+30 minutes. `zone` is as in a `zone` event; `entered` is when they entered it and `seen` the time of the log's last
+line, both Unix seconds UTC. `logger` must be one of the key owner's characters, as for uploads.
+
+Success is `200`. Failure is as for uploads (401, 403, 400). A site that answers 404 doesn't take locations; the
+client stops sending them until it's restarted.
+
 ## Events
 
 | `k` | Fields | From the log line |
@@ -96,14 +117,14 @@ isn't `sha256`.
 | `interrupted` | `a` | `Your spell is interrupted.` |
 | `fizzle` | `a` | `Your spell fizzles!` |
 | `resist` | `a` `s` | `Your target resisted the Choke spell.` |
-| `zone` | `a` `o` | `You have entered West Freeport.` |
+| `zone` | `a` `o` | `You have entered West Freeport.` / `You have entered Nagafen's Lair.` (not "an area where…" or "an Arena (PvP) area"; left out with "share my zone" off) |
 | `pet` | `a` `o` | `Konab says 'My leader is Kayly.'` (`a` the pet, `o` the owner) |
 
 Melee verbs: hits, slashes, crushes, pierces, punches, kicks, bashes, backstabs, bites, claws, gores, mauls, stings,
 smashes, slams, strikes, rends, slices, shoots, frenzies on.
 
-No other line is ever used. A line with a quote mark (`'` or `"`) is always dropped, except the pet line above,
-which must match whole.
+No other line is ever used. A line with a quote mark (`'` or `"`) is always dropped, except the pet line and the
+zone line above, which must match whole (a zone name has only letters, digits, spaces, apostrophes, commas, backticks, hyphens and brackets).
 
 ## Known limits
 

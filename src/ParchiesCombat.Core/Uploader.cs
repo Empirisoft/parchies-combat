@@ -20,6 +20,9 @@ public sealed class Uploader : IDisposable
     /// <summary>Nothing before this (Unix seconds UTC) is sent: the settings' "don't send before" date.</summary>
     public long? NotBefore { get; }
 
+    /// <summary>The settings' "share my zone": off, no zone is sent, in uploads or live.</summary>
+    public bool ShareZone { get; }
+
     public Uploader(Settings settings)
     {
         if (string.IsNullOrWhiteSpace(settings.Key))
@@ -28,6 +31,7 @@ public sealed class Uploader : IDisposable
         }
         _key = settings.Key.Trim();
         NotBefore = settings.NotBeforeUnix;
+        ShareZone = settings.ShareZone;
         _http = new HttpClient { BaseAddress = new Uri(settings.Server.TrimEnd('/') + "/"), Timeout = TimeSpan.FromSeconds(100) };
         _http.DefaultRequestHeaders.UserAgent.ParseAdd(ClientName);
     }
@@ -49,6 +53,12 @@ public sealed class Uploader : IDisposable
         return body with { From = cutoff, Events = body.Events.Where(e => e.Time >= cutoff).ToList() };
     }
 
+    /// <summary>With "share my zone" off, the upload without its zone events: no zone is ever sent.</summary>
+    public static UploadBody WithoutZonesUnless(bool shareZone, UploadBody body) =>
+        shareZone || !body.Events.Any(e => e.Kind == EventKind.Zone)
+            ? body
+            : body with { Events = body.Events.Where(e => e.Kind != EventKind.Zone).ToList() };
+
     /// <summary>The JSON exactly as it is sent (before gzip): what preview writes out.</summary>
     public static byte[] Serialise(UploadBody body) => JsonSerializer.SerializeToUtf8Bytes(body);
 
@@ -62,6 +72,7 @@ public sealed class Uploader : IDisposable
             return new Answer(null, 0, "All of it is before your \"don't send before\" date: not sent.");
         }
         body = kept;
+        body = WithoutZonesUnless(ShareZone, body);
         var json = Serialise(body);
         using var gz = new MemoryStream();
         using (var zip = new GZipStream(gz, CompressionLevel.Optimal, leaveOpen: true))
@@ -113,6 +124,55 @@ public sealed class Uploader : IDisposable
                 message += " Check your key on the DPS page and run setup again.";
             }
             throw new UserError(message, (int)response.StatusCode);
+        }
+    }
+
+    /// <summary>
+    /// Where a character is: the zone they entered (and when), and when their log last had a line, all in Unix
+    /// seconds UTC. Sent while sending live, unless "share my zone" is off (then this refuses).
+    /// </summary>
+    public sealed record Location(string Client, string Logger, string Zone, long Entered, long Seen);
+
+    public async Task SendLocationAsync(string logger, string zone, long entered, long seen, CancellationToken cancel = default)
+    {
+        if (!ShareZone)
+        {
+            throw new InvalidOperationException("Share my zone is off: no zone is sent.");
+        }
+        using var request = new HttpRequestMessage(HttpMethod.Post, "api/combat/location");
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _key);
+        request.Headers.Add("X-Parchies-Client", ClientName);
+        request.Content = JsonContent.Create(new Location(ClientName, logger, zone, entered, seen), options: new JsonSerializerOptions(JsonSerializerDefaults.Web));
+
+        HttpResponseMessage response;
+        try
+        {
+            response = await _http.SendAsync(request, cancel);
+        }
+        catch (HttpRequestException ex)
+        {
+            throw new UserError($"Couldn't reach {_http.BaseAddress}: {ex.Message}");
+        }
+        catch (TaskCanceledException) when (!cancel.IsCancellationRequested)
+        {
+            throw new UserError($"{_http.BaseAddress} took too long to answer.");
+        }
+        using (response)
+        {
+            if (response.IsSuccessStatusCode)
+            {
+                return;
+            }
+            string? message = null;
+            try
+            {
+                message = JsonSerializer.Deserialize<Answer>(await response.Content.ReadAsStringAsync(cancel), new JsonSerializerOptions(JsonSerializerDefaults.Web))?.Message;
+            }
+            catch (JsonException)
+            {
+                // Not JSON: the status code says enough.
+            }
+            throw new UserError(message ?? $"The site answered {(int)response.StatusCode} {response.ReasonPhrase}.", (int)response.StatusCode);
         }
     }
 

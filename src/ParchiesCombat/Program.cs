@@ -95,10 +95,12 @@ static void Help()
         Only combat is ever read or sent: hits, non-melee damage, your DoTs, deaths, your own spell casts,
         zone changes and pets naming their owner. Chat never is. Use preview to see exactly what would be sent.
 
-          parchies-combat setup <key> [--server <address>] [--not-before <yyyy-MM-dd>]
+          parchies-combat setup <key> [--server <address>] [--not-before <yyyy-MM-dd>] [--share-zone on|off]
               Saves your upload key (from the DPS page on Parchies) in {Settings.FilePath}.
               --not-before 2026-01-01 means nothing from before that date is ever sent (for logs that go back
-              to before you raided with this guild); setup --not-before none clears it. No key needed to change it.
+              to before you raided with this guild); setup --not-before none clears it.
+              --share-zone off: your zone is never sent (watch shares it as you play, and uploads carry zone
+              changes, unless it's off). No key needed to change either.
 
           parchies-combat preview <log> [time span] [--out <file>]
               Reads the log and writes the exact upload to a file (preview.json unless --out), sending nothing.
@@ -135,13 +137,23 @@ static int Setup(Options options)
 {
     var settings = Settings.Load();
     var notBefore = options.Get("not-before");
+    var shareZone = options.Get("share-zone");
     if (options.Positional is { } key)
     {
         settings.Key = key.Trim();
     }
-    else if (notBefore == null)
+    else if (notBefore == null && shareZone == null)
     {
         throw new UserError("Give the key: parchies-combat setup <key>");
+    }
+    if (shareZone != null)
+    {
+        settings.ShareZone = shareZone switch
+        {
+            "on" or "yes" => true,
+            "off" or "no" => false,
+            _ => throw new UserError("--share-zone takes on or off.")
+        };
     }
     if (notBefore != null)
     {
@@ -167,7 +179,8 @@ static int Setup(Options options)
         settings.Server = server.TrimEnd('/');
     }
     settings.Save();
-    Console.WriteLine($"Saved. Uploads go to {settings.Server}." + (settings.NotBefore is { } d ? $" Nothing from before {d} is sent." : ""));
+    Console.WriteLine($"Saved. Uploads go to {settings.Server}." + (settings.NotBefore is { } d ? $" Nothing from before {d} is sent." : "")
+                      + (settings.ShareZone ? " Your zone is shared while sending live." : " Your zone is never sent."));
     return 0;
 }
 
@@ -176,8 +189,10 @@ static int Preview(Options options)
     var log = options.Log();
     var (from, to) = options.Span();
     var read = log.Read(from, to);
-    var notBefore = Settings.Load().NotBeforeUnix;
-    var bodies = Uploader.Split(log, from, to, read.Events).Select(b => Uploader.Cut(b, notBefore)).OfType<UploadBody>().ToList();
+    var settings = Settings.Load();
+    var bodies = Uploader.Split(log, from, to, read.Events)
+        .Select(b => Uploader.Cut(b, settings.NotBeforeUnix)).OfType<UploadBody>()
+        .Select(b => Uploader.WithoutZonesUnless(settings.ShareZone, b)).ToList();
 
     var outPath = Path.GetFullPath(options.Get("out") ?? "preview.json");
     using (var file = File.Create(outPath))
@@ -265,6 +280,9 @@ static async Task<int> Watch(Options options)
     };
 
     Console.WriteLine($"Watching {Path.GetFullPath(path)}. Sending every {every.TotalSeconds:0} seconds; Ctrl+C to stop.");
+    Console.WriteLine(uploader.ShareZone
+        ? "Your zone is shared with the guild as you play (turn it off: parchies-combat setup --share-zone off)."
+        : "Your zone isn't sent (share-zone is off).");
     var watcher = new LogWatcher(path, uploader, every, message => Console.WriteLine($"{DateTime.Now:HH:mm:ss} {message}"));
     await watcher.RunAsync(stop.Token);
     Console.WriteLine($"Stopped. {watcher.EventsSent:N0} events sent.");

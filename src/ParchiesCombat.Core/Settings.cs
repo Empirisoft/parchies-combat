@@ -5,8 +5,8 @@ namespace ParchiesCombat;
 
 /// <summary>
 /// Your upload key and the site's address, kept in settings.json in your own profile
-/// (%APPDATA%\ParchiesCombat on Windows), with the folder you chose and which old logs have been sent. Nothing
-/// else is stored.
+/// (%APPDATA%\ParchiesCombat on Windows), with the folder you chose, your choices about what is sent, and which old
+/// logs have been sent. Nothing else is stored.
 /// </summary>
 public sealed class Settings
 {
@@ -38,6 +38,14 @@ public sealed class Settings
         DateOnly.TryParseExact(NotBefore, "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var day)
             ? new DateTimeOffset(day.ToDateTime(TimeOnly.MinValue, DateTimeKind.Local)).ToUnixTimeSeconds()
             : null;
+
+    /// <summary>
+    /// Share which zone you're in with the guild (on unless you turn it off). While sending live, the zone you're
+    /// in is sent as you enter it, and again every minute or so while you're playing, so the guild's raid tools
+    /// can follow you. Turned off, no zone is ever sent: not live, and not in uploads either.
+    /// </summary>
+    [JsonPropertyName("shareZone")]
+    public bool ShareZone { get; set; } = true;
 
     /// <summary>
     /// The rotated-out logs a backfill has already sent in full ("file name|size"), so the next backfill skips them.

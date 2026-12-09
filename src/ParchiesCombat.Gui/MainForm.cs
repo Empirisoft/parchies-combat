@@ -30,6 +30,7 @@ public sealed class MainForm : Form
     readonly Label _logStatus = new() { AutoSize = true, MaximumSize = new Size(560, 0) };
 
     readonly Button _start = new() { Text = "▶  Start sending", Height = 44, Width = 220, Font = new Font("Segoe UI", 12f, FontStyle.Bold) };
+    readonly CheckBox _shareZone = new() { Text = "Share my zone with the guild", AutoSize = true, Margin = new Padding(0, 6, 4, 0) };
     readonly Label _sendStatus = new() { AutoSize = true, MaximumSize = new Size(560, 0) };
     readonly Button _backfill = new() { Text = "Send past raid nights…", AutoSize = true };
     readonly Button _preview = new() { Text = "Preview what would be sent…", AutoSize = true };
@@ -75,6 +76,7 @@ public sealed class MainForm : Form
         _browseFile.Click += (_, _) => BrowseFile();
         _notBeforeOn.CheckedChanged += (_, _) => NotBeforeChanged();
         _notBefore.ValueChanged += (_, _) => NotBeforeChanged();
+        _shareZone.CheckedChanged += (_, _) => ShareZoneChanged();
         _folderBox.Leave += (_, _) => FolderChanged();
         _start.Click += async (_, _) => await StartOrStop();
         _backfill.Click += async (_, _) => await SendPastRaids();
@@ -95,6 +97,7 @@ public sealed class MainForm : Form
             _notBefore.Value = new DateTime(DateTime.Today.Year, 1, 1);
         }
         _notBefore.Enabled = _notBeforeOn.Checked;
+        _shareZone.Checked = _settings.ShareZone;
         _loadingNotBefore = false;
         ShowKey();
         FolderChanged();
@@ -200,7 +203,7 @@ public sealed class MainForm : Form
         var header = new Panel { Dock = DockStyle.Fill, BackColor = Maroon, Height = 74, Margin = new Padding(0) };
         header.Controls.Add(new Label
         {
-            Text = "Shares your EverQuest combat with Parchies. Never your chat.",
+            Text = "Shares your EverQuest combat, and the zone you're in, with Parchies. Never your chat.",
             ForeColor = Color.White, AutoSize = true, Location = new Point(14, 46)
         });
         header.Controls.Add(new Label
@@ -226,7 +229,10 @@ public sealed class MainForm : Form
 
         // 3. Send
         var buttons = Flow(_backfill, _preview);
-        root.Controls.Add(Group("3.  Send your combat", Flow(_start, _sendStatus), buttons));
+        var shareZone = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, WrapContents = true, Margin = new Padding(0, 2, 0, 0) };
+        shareZone.Controls.Add(_shareZone);
+        shareZone.Controls.Add(new Label { Text = "(while sending, so raid tools can follow you as you zone)", AutoSize = true, ForeColor = SystemColors.GrayText, Margin = new Padding(6, 6, 0, 0) });
+        root.Controls.Add(Group("3.  Send your combat", Flow(_start, _sendStatus), shareZone, buttons));
 
         // Activity
         var activity = new GroupBox { Text = "What it's doing", Dock = DockStyle.Fill, Padding = new Padding(8) };
@@ -470,6 +476,20 @@ public sealed class MainForm : Form
                + (_watcher != null ? " Stop and start sending for it to apply to live sending." : ""));
     }
 
+    /// <summary>Saves "share my zone". Like the date, live sending picks it up when it's next started.</summary>
+    void ShareZoneChanged()
+    {
+        if (_loadingNotBefore)
+        {
+            return;
+        }
+        _settings.ShareZone = _shareZone.Checked;
+        _settings.Save();
+        _uploader = null;
+        Report((_settings.ShareZone ? "Your zone will be shared with the guild while sending." : "Your zone won't be sent, live or in uploads.")
+               + (_watcher != null ? " Stop and start sending for it to apply to live sending." : ""));
+    }
+
     // ---------- 3. Send ----------
 
     /// <summary>The uploader for the saved key, or null (and a message) if there's no key.</summary>
@@ -655,6 +675,12 @@ public sealed class MainForm : Form
         }
         groups.AddRange(found.OrderByDescending(n => n.Night.From)
             .Select(n => new PreviewForm.Group($"{n.Night.Date}  {n.Log.Character}  ({n.Night.Name})", n.Log, n.Night.From, n.Night.To, n.Events)));
+
+        // With "share my zone" off, zones aren't sent, so they aren't shown either.
+        if (!_settings.ShareZone)
+        {
+            groups = groups.Select(g => g with { Events = g.Events.Where(e => e.Kind != EventKind.Zone).ToList() }).ToList();
+        }
 
         using var preview = new PreviewForm(groups);
         preview.ShowDialog(this);

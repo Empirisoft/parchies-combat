@@ -21,11 +21,17 @@ that match one exactly are used:
 - melee hits by anyone you can see (`Bob slashes a gnoll for 25 points of damage.`)
 - spell, proc and damage shield damage (`a gnoll was hit by non-melee for 120 points of damage.`)
 - your own DoT ticks, your own spell casts, fizzles, interrupts and resists
-- deaths, zone changes, and a pet naming its owner (`Konab says 'My leader is Kayly.'`)
+- deaths, zone changes (`You have entered Vex Thal.`), and a pet naming its owner (`Konab says 'My leader is Kayly.'`)
+
+While it's sending live, it also tells Parchies **which zone you're in**: as you zone, and every minute or so while
+you're playing, so the guild's raid tools (like the CH Chain Builder) can follow you. Parchies shows it only to
+logged-in guild members, and stops showing it a few minutes after you stop. Don't want that? Turn off
+**Share my zone with the guild** (command line: `parchies-combat setup --share-zone off`). Then no zone is ever
+sent, live or in uploads.
 
 It **never** reads or sends chat: tells, says, guild, group, raid, shouts, channels. Every chat line has a quote mark
-in it, and any line with a quote mark is dropped before anything else is checked. The one exception is a pet's
-"My leader is ...", which is matched whole. It sends **parsed facts**, never your log lines. The tests in
+in it, and any line with a quote mark is dropped before anything else is checked. The two exceptions are a pet's
+"My leader is ..." and "You have entered (zone).", each matched whole. It sends **parsed facts**, never your log lines. The tests in
 `tests/` check that chat lines are left out.
 
 Don't take our word for it:

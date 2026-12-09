@@ -7,8 +7,8 @@ namespace ParchiesCombat;
 /// Reads EverQuest log lines and keeps only combat. Each line is checked against a short, fixed list of combat
 /// patterns (below); anything that doesn't match one exactly is dropped and never looked at again. Chat (says,
 /// tells, guild, shouts, channels) can't match: every chat line has a quote mark in it, and any line with a quote
-/// mark is dropped before the patterns are tried. The one exception is a pet saying "My leader is ...", matched
-/// whole, so no other words can come through with it.
+/// mark is dropped before the patterns are tried. The two exceptions are a pet saying "My leader is ..." and
+/// "You have entered (zone).", each matched whole, so no other words can come through with them.
 /// </summary>
 public sealed partial class LogParser
 {
@@ -83,9 +83,16 @@ public sealed partial class LogParser
     [GeneratedRegex(@"^Your target resisted the (?<s>.+?) spell\.$")]
     private static partial Regex Resisted();
 
-    // "You have entered West Freeport."
-    [GeneratedRegex(@"^You have entered (?<o>.+?)\.$")]
+    // "You have entered West Freeport."  "You have entered Nagafen's Lair."  Matched whole, before quote marks are
+    // looked at (zone names can have an apostrophe), and only letters, digits, spaces and ' , ` - ( ) can be in the
+    // name, so no other words can come through with it.
+    [GeneratedRegex(@"^You have entered (?<o>[A-Za-z][A-Za-z0-9 ',`()\-]{0,63})\.$")]
     private static partial Regex Zone();
+
+    // Messages that look like zoning but aren't: "You have entered an area where levitation effects do not
+    // function." and "You have entered an Arena (PvP) area."
+    [GeneratedRegex(@"^an (?:area|Arena)\b")]
+    private static partial Regex NotAZone();
 
     // "Konab says 'My leader is Kayly.'" (the one line with a quote mark that is used, matched whole)
     [GeneratedRegex(@"^(?<a>[A-Za-z`]+) says,? 'My leader is (?<o>[A-Za-z`]+)\.'$")]
@@ -113,6 +120,12 @@ public sealed partial class LogParser
         if (pet.Success)
         {
             return Event(time.Value, EventKind.Pet, actor: pet.Groups["a"].Value, other: pet.Groups["o"].Value);
+        }
+
+        var zone = Zone().Match(text);
+        if (zone.Success)
+        {
+            return NotAZone().IsMatch(zone.Groups["o"].Value) ? null : Event(time.Value, EventKind.Zone, actor: Logger, other: zone.Groups["o"].Value);
         }
 
         // Anything with a quote mark in it is chat (or an emote quoting someone): never used.
@@ -181,10 +194,6 @@ public sealed partial class LogParser
         if ((m = Resisted().Match(text)).Success)
         {
             return Event(time.Value, EventKind.Resist, actor: Logger, spell: m.Groups["s"].Value);
-        }
-        if ((m = Zone().Match(text)).Success)
-        {
-            return Event(time.Value, EventKind.Zone, actor: Logger, other: m.Groups["o"].Value);
         }
         return null;
     }
