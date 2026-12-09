@@ -145,4 +145,43 @@ public sealed class BackfillTests : IDisposable
             Environment.SetEnvironmentVariable("PARCHIES_COMBAT_HOME", null);
         }
     }
+
+    [Fact]
+    public void Nothing_before_the_not_before_date_is_sent()
+    {
+        var events = Enumerable.Range(0, 10).Select(i => new CombatEvent { Time = 1000 + i * 10, Kind = "melee", Actor = "Bob", Target = "a gnoll", Amount = 5, Verb = "slashes" }).ToList();
+        var body = new UploadBody { Logger = "Bob", From = 1000, To = 1100, Events = events };
+
+        Assert.Same(body, Uploader.Cut(body, null));
+        Assert.Same(body, Uploader.Cut(body, 900));
+        Assert.Null(Uploader.Cut(body, 1100));
+
+        var cut = Uploader.Cut(body, 1050)!;
+        Assert.Equal(1050, cut.From);
+        Assert.Equal(1100, cut.To);
+        Assert.All(cut.Events, e => Assert.True(e.Time >= 1050));
+        Assert.Equal(5, cut.Events.Count);
+    }
+
+    [Fact]
+    public async Task A_backfill_keeps_to_the_not_before_date()
+    {
+        var home = Path.Combine(_folder, "home2");
+        Environment.SetEnvironmentVariable("PARCHIES_COMBAT_HOME", home);
+        try
+        {
+            var log = LogFile.Find(Write("eqlog_Bob_pq.proj.txt", Fight(NightStart)));
+            var settings = new Settings { NotBefore = NightStart.AddDays(1).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) };
+            var after = await Backfill.RunAsync([log], [Night], uploader: null, settings, again: false, _ => { });
+            Assert.Equal(0, after.Events);
+
+            settings.NotBefore = NightStart.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+            var same = await Backfill.RunAsync([log], [Night], uploader: null, settings, again: false, _ => { });
+            Assert.Equal(60, same.Events);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("PARCHIES_COMBAT_HOME", null);
+        }
+    }
 }

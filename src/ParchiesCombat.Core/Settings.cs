@@ -25,6 +25,21 @@ public sealed class Settings
     public string? EverQuestFolder { get; set; }
 
     /// <summary>
+    /// Nothing from before this date (yyyy-MM-dd, your PC's own midnight) is ever sent: for logs that go back to
+    /// before you raided with this guild. Live sending, uploads and backfills all keep to it.
+    /// </summary>
+    [JsonPropertyName("notBefore")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? NotBefore { get; set; }
+
+    /// <summary>The start of <see cref="NotBefore"/>'s day, in Unix seconds UTC; null if there's no date.</summary>
+    [JsonIgnore]
+    public long? NotBeforeUnix =>
+        DateOnly.TryParseExact(NotBefore, "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var day)
+            ? new DateTimeOffset(day.ToDateTime(TimeOnly.MinValue, DateTimeKind.Local)).ToUnixTimeSeconds()
+            : null;
+
+    /// <summary>
     /// The rotated-out logs a backfill has already sent in full ("file name|size"), so the next backfill skips them.
     /// They never change, so once is enough.
     /// </summary>

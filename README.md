@@ -80,6 +80,14 @@ parchies-combat upload . --since 4h        send a span of time
 `.` means "this folder" (run it from your EverQuest folder); otherwise give the folder, or one log file. Run
 `parchies-combat help` for every option.
 
+### Logs from before you raided with the guild
+
+If your logs go back to raids with another guild, set a date nothing before which is ever sent: in the app, tick
+**Don't send anything from before** under **Your logs** and pick the date; on the command line,
+`parchies-combat setup --not-before 2026-01-01` (`--not-before none` clears it). Live sending, uploads and
+backfills, old rotated-out logs included, all keep to it, and a backfill tells you the earliest date it sent.
+Already sent some? **What you've sent** on the DPS page can remove everything you sent from before a date.
+
 ### Which logs
 
 In a folder, the logs are the `eqlog_Name_server.txt` files in it and in its `Logs` folder. Copies and backups

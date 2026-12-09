@@ -51,8 +51,10 @@ static void Help()
         Only combat is ever read or sent: hits, non-melee damage, your DoTs, deaths, your own spell casts,
         zone changes and pets naming their owner. Chat never is. Use preview to see exactly what would be sent.
 
-          parchies-combat setup <key> [--server <address>]
+          parchies-combat setup <key> [--server <address>] [--not-before <yyyy-MM-dd>]
               Saves your upload key (from the DPS page on Parchies) in {Settings.FilePath}.
+              --not-before 2026-01-01 means nothing from before that date is ever sent (for logs that go back
+              to before you raided with this guild); setup --not-before none clears it. No key needed to change it.
 
           parchies-combat preview <log> [time span] [--out <file>]
               Reads the log and writes the exact upload to a file (preview.json unless --out), sending nothing.
@@ -81,9 +83,31 @@ static void Help()
 
 static int Setup(Options options)
 {
-    var key = options.Positional ?? throw new UserError("Give the key: parchies-combat setup <key>");
     var settings = Settings.Load();
-    settings.Key = key.Trim();
+    var notBefore = options.Get("not-before");
+    if (options.Positional is { } key)
+    {
+        settings.Key = key.Trim();
+    }
+    else if (notBefore == null)
+    {
+        throw new UserError("Give the key: parchies-combat setup <key>");
+    }
+    if (notBefore != null)
+    {
+        if (notBefore is "none" or "off")
+        {
+            settings.NotBefore = null;
+        }
+        else if (DateOnly.TryParseExact(notBefore, "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out _))
+        {
+            settings.NotBefore = notBefore;
+        }
+        else
+        {
+            throw new UserError("--not-before takes a date like 2026-01-01 (or none).");
+        }
+    }
     if (options.Get("server") is { } server)
     {
         if (!Uri.TryCreate(server, UriKind.Absolute, out var uri) || (uri.Scheme != "https" && uri.Host != "localhost"))
@@ -93,7 +117,7 @@ static int Setup(Options options)
         settings.Server = server.TrimEnd('/');
     }
     settings.Save();
-    Console.WriteLine($"Saved. Uploads go to {settings.Server}.");
+    Console.WriteLine($"Saved. Uploads go to {settings.Server}." + (settings.NotBefore is { } d ? $" Nothing from before {d} is sent." : ""));
     return 0;
 }
 
@@ -102,7 +126,8 @@ static int Preview(Options options)
     var log = options.Log();
     var (from, to) = options.Span();
     var read = log.Read(from, to);
-    var bodies = Uploader.Split(log, from, to, read.Events);
+    var notBefore = Settings.Load().NotBeforeUnix;
+    var bodies = Uploader.Split(log, from, to, read.Events).Select(b => Uploader.Cut(b, notBefore)).OfType<UploadBody>().ToList();
 
     var outPath = Path.GetFullPath(options.Get("out") ?? "preview.json");
     using (var file = File.Create(outPath))
@@ -162,9 +187,14 @@ static async Task<int> BackfillNights(Options options)
     {
         Console.WriteLine($"{result.Skipped} rotated-out log(s) were sent before and left alone (--again sends them again).");
     }
+    if (settings.NotBefore is { } cutoff)
+    {
+        Console.WriteLine($"Keeping to your \"don't send before\" date: nothing from before {cutoff}.");
+    }
+    var earliest = result.Earliest is { } t ? DateTimeOffset.FromUnixTimeSeconds(t).ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss", System.Globalization.CultureInfo.InvariantCulture) : "none";
     Console.WriteLine(preview
-        ? $"Nothing was sent: {result.Nights} raid nights, {result.Events:N0} events would go."
-        : $"Done: {result.Nights} raid nights, {result.Events:N0} events sent.");
+        ? $"Nothing was sent: {result.Nights} raid nights, {result.Events:N0} events would go. The earliest would be from {earliest}."
+        : $"Done: {result.Nights} raid nights, {result.Events:N0} events sent. The earliest was from {earliest}.");
     return 0;
 }
 

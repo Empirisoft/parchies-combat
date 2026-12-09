@@ -25,6 +25,8 @@ public sealed class MainForm : Form
     readonly TextBox _folderBox = new() { Dock = DockStyle.Fill, PlaceholderText = @"C:\EverQuest, or C:\EverQuest\eqlog_Name_pq.proj.txt" };
     readonly Button _browse = new() { Text = "Folder…", AutoSize = true };
     readonly Button _browseFile = new() { Text = "Log file…", AutoSize = true };
+    readonly CheckBox _notBeforeOn = new() { Text = "Don't send anything from before", AutoSize = true, Margin = new Padding(0, 6, 4, 0) };
+    readonly DateTimePicker _notBefore = new() { Format = DateTimePickerFormat.Custom, CustomFormat = "d MMM yyyy", Width = 130 };
     readonly Label _logStatus = new() { AutoSize = true, MaximumSize = new Size(560, 0) };
 
     readonly Button _start = new() { Text = "▶  Start sending", Height = 44, Width = 220, Font = new Font("Segoe UI", 12f, FontStyle.Bold) };
@@ -70,6 +72,8 @@ public sealed class MainForm : Form
         };
         _browse.Click += (_, _) => BrowseFolder();
         _browseFile.Click += (_, _) => BrowseFile();
+        _notBeforeOn.CheckedChanged += (_, _) => NotBeforeChanged();
+        _notBefore.ValueChanged += (_, _) => NotBeforeChanged();
         _folderBox.Leave += (_, _) => FolderChanged();
         _start.Click += async (_, _) => await StartOrStop();
         _backfill.Click += async (_, _) => await SendPastRaids();
@@ -79,6 +83,18 @@ public sealed class MainForm : Form
 
         _keyBox.Text = _settings.Key ?? "";
         _folderBox.Text = _settings.EverQuestFolder ?? FindEverQuest() ?? "";
+        _loadingNotBefore = true;
+        if (DateTime.TryParseExact(_settings.NotBefore, "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var notBefore))
+        {
+            _notBefore.Value = notBefore;
+            _notBeforeOn.Checked = true;
+        }
+        else
+        {
+            _notBefore.Value = new DateTime(DateTime.Today.Year, 1, 1);
+        }
+        _notBefore.Enabled = _notBeforeOn.Checked;
+        _loadingNotBefore = false;
         ShowKey();
         FolderChanged();
         ShowSending();
@@ -119,7 +135,11 @@ public sealed class MainForm : Form
         var browse = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0) };
         browse.Controls.Add(_browse);
         browse.Controls.Add(_browseFile);
-        root.Controls.Add(Group("2.  Your logs", Row(_folderBox, browse), _logStatus));
+        var notBefore = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0, 2, 0, 0) };
+        notBefore.Controls.Add(_notBeforeOn);
+        notBefore.Controls.Add(_notBefore);
+        notBefore.Controls.Add(new Label { Text = "(logs from before you raided with the guild)", AutoSize = true, ForeColor = SystemColors.GrayText, Margin = new Padding(6, 6, 0, 0) });
+        root.Controls.Add(Group("2.  Your logs", Row(_folderBox, browse), _logStatus, notBefore));
 
         // 3. Send
         var buttons = Flow(_backfill, _preview);
@@ -332,6 +352,24 @@ public sealed class MainForm : Form
         }
     }
 
+    bool _loadingNotBefore;
+
+    /// <summary>Saves the "don't send before" date. The uploader is made again so it keeps to the new date.</summary>
+    void NotBeforeChanged()
+    {
+        _notBefore.Enabled = _notBeforeOn.Checked;
+        if (_loadingNotBefore)
+        {
+            return;
+        }
+        _settings.NotBefore = _notBeforeOn.Checked ? _notBefore.Value.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture) : null;
+        _settings.Save();
+        // A new uploader picks the date up. One already sending live keeps the old date until it's restarted.
+        _uploader = null;
+        Report((_settings.NotBefore is not null ? $"Nothing from before {_notBefore.Value:d MMM yyyy} will be sent." : "Sending from any date.")
+               + (_watcher != null ? " Stop and start sending for it to apply to live sending." : ""));
+    }
+
     // ---------- 3. Send ----------
 
     /// <summary>The uploader for the saved key, or null (and a message) if there's no key.</summary>
@@ -450,7 +488,11 @@ public sealed class MainForm : Form
         var answer = MessageBox.Show(this,
             $"This reads {what}, and sends the combat from the raid nights Parchies knows of.\n\n" +
             "Only combat inside those raid nights is sent; nothing else from your logs. Sending a night again " +
-            "replaces it, so this is safe to repeat. Big logs take a while: you can keep playing.\n\nGo ahead?",
+            "replaces it, so this is safe to repeat. Big logs take a while: you can keep playing.\n\n" +
+            (_settings.NotBefore != null
+                ? $"Nothing from before {_notBefore.Value:d MMM yyyy} is sent (your \"don't send\" date).\n\n"
+                : "Logs from before you raided with the guild? Tick \"Don't send anything from before\" first.\n\n") +
+            "Go ahead?",
             "Send past raid nights", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
         if (answer != DialogResult.Yes)
         {
@@ -464,7 +506,8 @@ public sealed class MainForm : Form
             Report($"Parchies knows {nights.Count:N0} raid nights.");
             var result = await Task.Run(() => Backfill.RunAsync(fresh, nights, uploader, _settings, again: false,
                 message => BeginInvoke(() => Report(message))));
-            Report($"Past raids done: {result.Nights:N0} raid nights, {result.Events:N0} events sent from {result.Logs} log(s).");
+            var earliest = result.Earliest is { } t ? $" The earliest was from {DateTimeOffset.FromUnixTimeSeconds(t).ToLocalTime():d MMM yyyy}." : "";
+            Report($"Past raids done: {result.Nights:N0} raid nights, {result.Events:N0} events sent from {result.Logs} log(s).{earliest}");
         });
     }
 

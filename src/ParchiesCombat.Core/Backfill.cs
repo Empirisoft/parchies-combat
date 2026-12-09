@@ -19,7 +19,8 @@ public sealed record NightCombat(RaidNight Night, LogFile Log, List<CombatEvent>
 
 /// <summary>How a backfill went.</summary>
 /// <param name="Skipped">Rotated-out logs left alone because they had been sent before.</param>
-public sealed record BackfillResult(int Logs, int Skipped, int Nights, long Events);
+/// <param name="Earliest">The time of the earliest event sent (or, in a preview, that would be sent), Unix seconds UTC.</param>
+public sealed record BackfillResult(int Logs, int Skipped, int Nights, long Events, long? Earliest);
 
 /// <summary>
 /// Sends past raids: the combat in your logs inside the site's raid-night windows, one upload per night per
@@ -119,8 +120,25 @@ public static class Backfill
         Action<string> report,
         CancellationToken cancel = default)
     {
+        // Nights wholly before the "don't send before" date aren't even read (the uploader would drop them anyway).
+        var cutoff = uploader?.NotBefore ?? settings.NotBeforeUnix;
+        if (cutoff is { } c)
+        {
+            nights = nights.Where(n => n.To > c).ToList();
+        }
         int read = 0, skipped = 0, nightCount = 0;
         long events = 0;
+        long? earliest = null;
+        void Saw(IEnumerable<CombatEvent> sent)
+        {
+            foreach (var e in sent)
+            {
+                if (earliest == null || e.Time < earliest)
+                {
+                    earliest = e.Time;
+                }
+            }
+        }
         var refused = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var log in logs)
         {
@@ -143,8 +161,17 @@ public static class Backfill
             report($"{name}: {found.Count} raid nights, {logEvents:N0} events.");
             if (uploader == null)
             {
+                if (cutoff is { } c2)
+                {
+                    foreach (var night in found)
+                    {
+                        night.Events.RemoveAll(e => e.Time < c2);
+                    }
+                    logEvents = found.Sum(n => n.Events.Count);
+                }
                 foreach (var night in found)
                 {
+                    Saw(night.Events);
                     report($"  {night.Night.Date}  {night.Events.Count,9:N0}  {night.Night.Name}");
                 }
                 nightCount += found.Count;
@@ -159,8 +186,14 @@ public static class Backfill
                     cancel.ThrowIfCancellationRequested();
                     foreach (var body in Uploader.Split(log, night.From, night.To, night.Events))
                     {
-                        await uploader.SendAsync(body, cancel);
-                        events += body.Events.Count;
+                        // Only what keeps to the "don't send before" date goes (SendAsync makes the same cut).
+                        if (Uploader.Cut(body, uploader.NotBefore) is not { } kept)
+                        {
+                            continue;
+                        }
+                        await uploader.SendAsync(kept, cancel);
+                        events += kept.Events.Count;
+                        Saw(kept.Events);
                     }
                     nightCount++;
                     report($"Sent {night.Night.Date} ({night.Night.Name}): {night.Events.Count:N0} events from {log.Character}'s log.");
@@ -179,6 +212,6 @@ public static class Backfill
                 settings.Save();
             }
         }
-        return new BackfillResult(read, skipped, nightCount, events);
+        return new BackfillResult(read, skipped, nightCount, events, earliest);
     }
 }

@@ -17,6 +17,9 @@ public sealed class Uploader : IDisposable
     readonly HttpClient _http;
     readonly string _key;
 
+    /// <summary>Nothing before this (Unix seconds UTC) is sent: the settings' "don't send before" date.</summary>
+    public long? NotBefore { get; }
+
     public Uploader(Settings settings)
     {
         if (string.IsNullOrWhiteSpace(settings.Key))
@@ -24,8 +27,26 @@ public sealed class Uploader : IDisposable
             throw new UserError("No upload key yet. Get one from the DPS page on Parchies, then run:  parchies-combat setup <key>");
         }
         _key = settings.Key.Trim();
+        NotBefore = settings.NotBeforeUnix;
         _http = new HttpClient { BaseAddress = new Uri(settings.Server.TrimEnd('/') + "/"), Timeout = TimeSpan.FromSeconds(100) };
         _http.DefaultRequestHeaders.UserAgent.ParseAdd(ClientName);
+    }
+
+    /// <summary>
+    /// The upload without anything before <paramref name="notBefore"/>: its span starts there at the earliest, and
+    /// earlier events are dropped. Null when the whole span is before it.
+    /// </summary>
+    public static UploadBody? Cut(UploadBody body, long? notBefore)
+    {
+        if (notBefore is not { } cutoff || body.From >= cutoff)
+        {
+            return body;
+        }
+        if (body.To <= cutoff)
+        {
+            return null;
+        }
+        return body with { From = cutoff, Events = body.Events.Where(e => e.Time >= cutoff).ToList() };
     }
 
     /// <summary>The JSON exactly as it is sent (before gzip): what preview writes out.</summary>
@@ -35,6 +56,12 @@ public sealed class Uploader : IDisposable
 
     public async Task<Answer> SendAsync(UploadBody body, CancellationToken cancel = default)
     {
+        // Every way of sending comes through here, so this is where the "don't send before" date is kept to.
+        if (Cut(body, NotBefore) is not { } kept)
+        {
+            return new Answer(null, 0, "All of it is before your \"don't send before\" date: not sent.");
+        }
+        body = kept;
         var json = Serialise(body);
         using var gz = new MemoryStream();
         using (var zip = new GZipStream(gz, CompressionLevel.Optimal, leaveOpen: true))
