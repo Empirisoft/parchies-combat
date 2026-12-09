@@ -1,7 +1,7 @@
-<Project>
+﻿<Project>
   <!-- Shared by every project: the version (one for the CLI, the window app and the library) and the rules. -->
   <PropertyGroup>
-    <Version>0.2.0</Version>
+    <Version>0.3.0</Version>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <InvariantGlobalization>true</InvariantGlobalization>

@@ -6,7 +6,7 @@ public static class EventText
     public static string Describe(CombatEvent e) => e.Kind switch
     {
         EventKind.Melee => $"{e.Actor} {e.Verb} {e.Target} for {e.Amount}",
-        EventKind.NonMelee => $"{e.Target} was hit by non-melee for {e.Amount}",
+        EventKind.NonMelee => e.Actor == null ? $"{e.Target} was hit by non-melee for {e.Amount}" : $"{e.Actor} hit {e.Target} for {e.Amount} (non-melee)",
         EventKind.Dot => $"{e.Target} took {e.Amount} from {e.Actor}'s {e.Spell}",
         EventKind.Slain => $"{e.Target} was slain by {e.Actor}",
         EventKind.Died => $"{e.Target} died",

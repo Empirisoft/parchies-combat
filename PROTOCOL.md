@@ -66,7 +66,7 @@ events inside it.
 | `k` | Fields | From the log line |
 |---|---|---|
 | `melee` | `a` `v` `d` `n` | `Bob slashes a gnoll for 25 points of damage.` / `You crush a gnoll for 2 points of damage.` (as the logger, verb in the third person) / `A gnoll hits YOU for 7 points of damage.` (target is the logger) |
-| `nonmelee` | `d` `n` | `a gnoll was hit by non-melee for 120 points of damage.` / `You were hit by non-melee for 12 damage.` The game doesn't say whose. |
+| `nonmelee` | `a` `d` `n` | `Eern hit a gnoll for 1750 points of non-melee damage.` (spells, procs, damage shields: the game names whose to everyone else) / `a gnoll was hit by non-melee for 120 points of damage.` / `You were hit by non-melee for 12 damage.` (no `a`: the game doesn't say whose, and that's how your own spells appear in your log) |
 | `dot` | `a` `d` `n` `s` | `a gnoll has taken 24 damage from your Choke.` (`a` is the logger) |
 | `slain` | `a` `d` | `a gnoll has been slain by Bob!` / `You have slain a gnoll!` / `You have been slain by a gnoll!` |
 | `died` | `d` | `a gnoll died.` / `You died.` |
@@ -87,4 +87,5 @@ which must match whole.
 
 - An `/emote` can be written to look like a melee line, and everyone nearby sees it, so it would be corroborated.
   The site has to check that hits are believable (per verb and level), not just confirmed.
-- Damage shields, procs and nukes all appear as `nonmelee`, with no caster.
+- Your own spells appear in your log as `nonmelee` with no caster; everyone else's log names you. The site pairs
+  them by time, target and amount. (Clients before 0.3.0 sent no named non-melee at all.)

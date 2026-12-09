@@ -46,6 +46,11 @@ public sealed partial class LogParser
     [GeneratedRegex(@"^(?<d>.+?) was hit by non-melee for (?<n>\d+) points? of damage\.$")]
     private static partial Regex NonMelee();
 
+    // "Eern hit Hendin Shadow Master for 1750 points of non-melee damage." Spells, procs and damage shields, with
+    // whose they were: the game names the caster to everyone but the caster (whose own log says "was hit by").
+    [GeneratedRegex(@"^(?<a>.+?) hit (?<d>.+?) for (?<n>\d+) points? of non-melee damage\.$")]
+    private static partial Regex NamedNonMelee();
+
     // "You were hit by non-melee for 12 damage."
     [GeneratedRegex(@"^You were hit by non-melee for (?<n>\d+) damage\.$")]
     private static partial Regex NonMeleeOnMe();
@@ -124,6 +129,10 @@ public sealed partial class LogParser
         if ((m = NonMeleeOnMe().Match(text)).Success)
         {
             return Event(time.Value, EventKind.NonMelee, target: Logger, amount: m.Groups["n"].Value);
+        }
+        if ((m = NamedNonMelee().Match(text)).Success)
+        {
+            return Event(time.Value, EventKind.NonMelee, actor: Me(m.Groups["a"].Value), target: Me(m.Groups["d"].Value), amount: m.Groups["n"].Value);
         }
         if ((m = NonMelee().Match(text)).Success)
         {

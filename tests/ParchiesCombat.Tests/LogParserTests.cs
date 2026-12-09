@@ -64,6 +64,21 @@ public class LogParserTests
     }
 
     [Fact]
+    public void Non_melee_by_someone_else_names_them()
+    {
+        var e = Parse("Eern hit Hendin Shadow Master for 1750 points of non-melee damage.")!;
+        Assert.Equal((EventKind.NonMelee, "Eern", "Hendin Shadow Master", (int?)1750), (e.Kind, e.Actor, e.Target, e.Amount));
+
+        var pet = Parse("Frats`s warder hit a hill giant for 23 points of non-melee damage.")!;
+        Assert.Equal(("Frats`s warder", "a hill giant"), (pet.Actor, pet.Target));
+
+        var onMe = Parse("Lord Feshlak hit YOU for 300 points of non-melee damage.")!;
+        Assert.Equal(("Lord Feshlak", "Hogfather"), (onMe.Actor, onMe.Target));
+
+        Assert.Null(Parse("Eern hit Hendin Shadow Master for 1750 points of non-melee damage. Honest."));
+    }
+
+    [Fact]
     public void My_dot()
     {
         var e = Parse("The Lord of Injustice has taken 61 damage from your Gasping Embrace.")!;
