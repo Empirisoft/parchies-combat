@@ -18,7 +18,7 @@ public sealed class NotBeforeSendTests : IDisposable
 
     public void Dispose()
     {
-        Environment.SetEnvironmentVariable("PARCHIES_COMBAT_HOME", null);
+        Environment.SetEnvironmentVariable("PARCHIES_COMBAT_HOME", TestHome.Default);
         Directory.Delete(_folder, recursive: true);
     }
 

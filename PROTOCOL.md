@@ -61,6 +61,28 @@ Parchies' own. No key needed.
 Parchies raid's ticks. A backfill sends one upload per night per log, spanning exactly that window, with only the
 events inside it.
 
+## Client release
+
+```
+GET /api/combat/client-release
+```
+
+The release the apps should be on, for their update check. No key needed; 404 when none is set.
+
+```json
+{
+  "version": "0.6.0",
+  "notes": "The app now updates itself.",
+  "gui": { "url": "https://github.com/Empirisoft/parchies-combat/releases/download/v0.6.0/ParchiesCombat.exe", "sha256": "…" },
+  "cli": { "url": "https://github.com/Empirisoft/parchies-combat/releases/download/v0.6.0/parchies-combat.exe", "sha256": "…" },
+  "rollback": false
+}
+```
+
+An app moves to `version` when it's newer than its own, or, with `rollback`, whenever it differs. It downloads
+only from `https://github.com/Empirisoft/parchies-combat/releases/download/` and refuses a download whose SHA-256
+isn't `sha256`.
+
 ## Events
 
 | `k` | Fields | From the log line |

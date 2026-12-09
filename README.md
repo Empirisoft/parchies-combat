@@ -80,6 +80,18 @@ parchies-combat upload . --since 4h        send a span of time
 `.` means "this folder" (run it from your EverQuest folder); otherwise give the folder, or one log file. Run
 `parchies-combat help` for every option.
 
+### Updates
+
+The app checks Parchies for a new version when it opens and every few hours. It asks before updating, never in
+the middle of sending (it waits for **Stop**), and restarts itself in a few seconds with your key and settings
+as they were. On the command line, `parchies-combat update` does the same; `upload`, `backfill` and `watch` just
+mention a new version.
+
+The new exe only ever comes from this project's GitHub releases, and Parchies gives its SHA-256 fingerprint
+separately: the app checks the download against it and changes nothing if they differ. The version before is
+kept beside the app as `ParchiesCombat.previous.exe` (or `parchies-combat.previous.exe`): run it to go back.
+An app somewhere it can't write (say Program Files) points you to the download page instead.
+
 ### Logs from before you raided with the guild
 
 If your logs go back to raids with another guild, set a date nothing before which is ever sent: in the app, tick

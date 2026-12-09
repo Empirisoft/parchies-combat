@@ -23,7 +23,12 @@ static async Task<int> Run(string[] args)
     }
 
     var options = Options.Parse(args.Skip(1).ToArray());
-    switch (args[0].ToLowerInvariant())
+    var command = args[0].ToLowerInvariant();
+    if (command is "upload" or "backfill" or "watch")
+    {
+        await MentionUpdate();
+    }
+    switch (command)
     {
         case "setup":
             return Setup(options);
@@ -38,9 +43,48 @@ static async Task<int> Run(string[] args)
         case "version":
             Console.WriteLine(Uploader.ClientName);
             return 0;
+        case "update":
+            return await Update();
         default:
             throw new UserError($"Unknown command '{args[0]}'. Run parchies-combat help.");
     }
+}
+
+// Says, in one line, when Parchies has a newer version out. Never updates by itself.
+static async Task MentionUpdate()
+{
+    using var quick = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+    if (await Updater.CheckAsync(Settings.Load().Server, quick.Token) is { } release && Updater.ShouldMoveTo(release, Updater.Current))
+    {
+        Console.WriteLine($"Version {release.Version} is out: parchies-combat update gets it.");
+    }
+}
+
+// Moves to the release Parchies says to be on: downloads it from GitHub, checks its SHA-256 against the one
+// Parchies gave, and puts it in place of this exe, the old one kept as parchies-combat.previous.exe.
+static async Task<int> Update()
+{
+    var release = await Updater.CheckAsync(Settings.Load().Server)
+                  ?? throw new UserError("Couldn't ask Parchies which version is current. Try again later.");
+    if (!Updater.ShouldMoveTo(release, Updater.Current))
+    {
+        Console.WriteLine($"Up to date: {Updater.Current}.");
+        return 0;
+    }
+    if (Updater.ExePath is not { } exe || release.Cli is not { } download)
+    {
+        throw new UserError($"Version {release.Version} is out: download it from https://github.com/Empirisoft/parchies-combat/releases/latest");
+    }
+    Console.WriteLine(release.Rollback
+        ? $"Parchies is moving everyone back to {release.Version} (from {Updater.Current})."
+        : $"Updating from {Updater.Current} to {release.Version}.");
+    if (release.Notes is { Length: > 0 } notes)
+    {
+        Console.WriteLine(notes);
+    }
+    await Updater.InstallAsync(download, exe, Console.WriteLine);
+    Console.WriteLine($"Done. The version before is kept as {Path.GetFileName(Updater.PreviousPath(exe))}.");
+    return 0;
 }
 
 static void Help()
@@ -68,6 +112,12 @@ static void Help()
               logs a log tool rotated out (eqlog_Name_pq.proj.2026-11-29.bak.zip). With --preview, lists the
               nights it found and sends nothing. Sending a night again replaces it. Rotated-out logs are
               remembered once sent and skipped next time, unless --again.
+
+          parchies-combat update
+              Gets the newest version, if there is one: downloaded from the project's GitHub releases, checked
+              against the fingerprint Parchies gives for it, and put in place of this exe. The version before is
+              kept beside it as parchies-combat.previous.exe. upload, backfill and watch mention a new version;
+              nothing updates by itself.
 
           parchies-combat watch <log> [--every <seconds>]
               Sends new combat as you play (every 30 seconds unless --every). Start it before the raid;

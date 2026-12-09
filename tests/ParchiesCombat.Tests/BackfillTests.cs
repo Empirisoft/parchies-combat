@@ -142,7 +142,7 @@ public sealed class BackfillTests : IDisposable
         }
         finally
         {
-            Environment.SetEnvironmentVariable("PARCHIES_COMBAT_HOME", null);
+            Environment.SetEnvironmentVariable("PARCHIES_COMBAT_HOME", TestHome.Default);
         }
     }
 
@@ -181,7 +181,7 @@ public sealed class BackfillTests : IDisposable
         }
         finally
         {
-            Environment.SetEnvironmentVariable("PARCHIES_COMBAT_HOME", null);
+            Environment.SetEnvironmentVariable("PARCHIES_COMBAT_HOME", TestHome.Default);
         }
     }
 }

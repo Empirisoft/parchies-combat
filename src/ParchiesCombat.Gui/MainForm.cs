@@ -49,7 +49,7 @@ public sealed class MainForm : Form
     bool _busy;
     bool _closeWhenStopped;
 
-    public MainForm()
+    public MainForm(bool justUpdated = false)
     {
         _settings = Settings.Load();
 
@@ -99,6 +99,86 @@ public sealed class MainForm : Form
         FolderChanged();
         ShowSending();
         Report($"{Uploader.ClientName} ready. Combat only: chat is never read or sent.");
+        if (justUpdated && Updater.ExePath is { } exe)
+        {
+            Report($"Updated to {Updater.Current}. The version before is kept beside it as {Path.GetFileName(Updater.PreviousPath(exe))}.");
+        }
+
+        // Checks for an update when it opens, then every few hours while it's open.
+        Shown += async (_, _) => await CheckForUpdate();
+        _updateTimer.Tick += async (_, _) => await CheckForUpdate();
+        _updateTimer.Start();
+    }
+
+    // ---------- Updates ----------
+
+    const string ReleasesPage = "https://github.com/Empirisoft/parchies-combat/releases/latest";
+
+    readonly System.Windows.Forms.Timer _updateTimer = new() { Interval = 3 * 60 * 60 * 1000 };
+
+    /// <summary>The release Parchies says to move to, once found.</summary>
+    ClientRelease? _update;
+
+    /// <summary>A version the person said "later" to: not asked about again while the app stays open.</summary>
+    string? _declined;
+
+    async Task CheckForUpdate()
+    {
+        var release = await Updater.CheckAsync(_settings.Server);
+        if (release == null || !Updater.ShouldMoveTo(release, Updater.Current))
+        {
+            return;
+        }
+        var first = _update?.Version != release.Version;
+        _update = release;
+        if (_watching != null)
+        {
+            // Never in the middle of a raid: it asks once sending stops.
+            if (first)
+            {
+                Report($"Version {release.Version} is out. You'll be asked about updating when you stop sending.");
+            }
+            return;
+        }
+        await OfferUpdate();
+    }
+
+    async Task OfferUpdate()
+    {
+        if (_update is not { } release || _declined == release.Version || _busy || _watching != null)
+        {
+            return;
+        }
+        var exe = Updater.ExePath;
+        if (exe == null || release.Gui == null)
+        {
+            Report($"Version {release.Version} is out: download it from {ReleasesPage}");
+            return;
+        }
+
+        var what = release.Rollback ? $"Parchies is moving everyone back to version {release.Version}." : $"Parchies Combat {release.Version} is out.";
+        var answer = MessageBox.Show(this,
+            $"{what}\n\n{release.Notes}\n\nUpdate now? It takes a few seconds and starts the app again. Your key and settings stay, " +
+            "and this version is kept beside it, in case.",
+            "Update Parchies Combat", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
+        if (answer != DialogResult.Yes)
+        {
+            _declined = release.Version;
+            Report($"Not updating to {release.Version} for now. It'll ask again next time the app opens.");
+            return;
+        }
+
+        var installed = false;
+        await Busy(async () =>
+        {
+            await Updater.InstallAsync(release.Gui, exe, message => BeginInvoke(() => Report(message)));
+            installed = true;
+        });
+        if (installed)
+        {
+            Updater.Restart(exe);
+            Close();
+        }
     }
 
     // ---------- Layout ----------
@@ -452,6 +532,10 @@ public sealed class MainForm : Form
             if (_closeWhenStopped)
             {
                 Close();
+            }
+            else if (_update != null)
+            {
+                BeginInvoke(async () => await OfferUpdate());
             }
         }
     }
