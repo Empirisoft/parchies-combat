@@ -177,8 +177,8 @@ public sealed class MainForm : Form
         });
         if (installed)
         {
+            // Settings are already saved; it ends at once, with nothing more loaded from the swapped exe.
             Updater.Restart(exe);
-            Close();
         }
     }
 

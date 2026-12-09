@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Net.Http.Json;
+using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -107,6 +108,10 @@ public static class Updater
                 throw new UserError("Not updating: the download doesn't match the fingerprint Parchies gave for it. Nothing was changed.");
             }
 
+            // A single-file app loads parts of itself from its exe as it goes, by the exe's name. Once the new exe
+            // has that name, the old app can't load anything more, so what the restart needs is loaded first.
+            Preload();
+
             // Windows lets a running exe be renamed, though not overwritten: the old one steps aside, the new one
             // takes its name.
             var previous = PreviousPath(exePath);
@@ -136,7 +141,21 @@ public static class Updater
         }
     }
 
-    /// <summary>Starts the (new) exe, telling it it has just been updated.</summary>
-    public static void Restart(string exePath) =>
+    /// <summary>Loads what <see cref="Restart"/> needs, while the running exe is still the one it was started from.</summary>
+    static void Preload()
+    {
+        RuntimeHelpers.RunClassConstructor(typeof(Process).TypeHandle);
+        RuntimeHelpers.RunClassConstructor(typeof(ProcessStartInfo).TypeHandle);
+        RuntimeHelpers.PrepareMethod(typeof(Updater).GetMethod(nameof(Restart))!.MethodHandle);
+    }
+
+    /// <summary>
+    /// Starts the (new) exe, telling it it has just been updated, and ends this one at once: after the swap this
+    /// process can't safely load anything more from its exe, so it mustn't run on (closing a window, say).
+    /// </summary>
+    public static void Restart(string exePath)
+    {
         Process.Start(new ProcessStartInfo(exePath, "--updated") { UseShellExecute = false });
+        Environment.Exit(0);
+    }
 }
