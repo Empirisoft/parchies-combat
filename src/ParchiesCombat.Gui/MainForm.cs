@@ -70,6 +70,7 @@ public sealed class MainForm : Form
                 e.SuppressKeyPress = true;
             }
         };
+        _keyBox.TextChanged += (_, _) => KeyTyped();
         _browse.Click += (_, _) => BrowseFolder();
         _browseFile.Click += (_, _) => BrowseFile();
         _notBeforeOn.CheckedChanged += (_, _) => NotBeforeChanged();
@@ -186,6 +187,8 @@ public sealed class MainForm : Form
     Control BuildLayout()
     {
         var root = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, Padding = new Padding(0) };
+        // The one column is the window's width: nothing inside may push past its right edge.
+        root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
@@ -215,7 +218,7 @@ public sealed class MainForm : Form
         var browse = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0) };
         browse.Controls.Add(_browse);
         browse.Controls.Add(_browseFile);
-        var notBefore = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0, 2, 0, 0) };
+        var notBefore = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, WrapContents = true, Margin = new Padding(0, 2, 0, 0) };
         notBefore.Controls.Add(_notBeforeOn);
         notBefore.Controls.Add(_notBefore);
         notBefore.Controls.Add(new Label { Text = "(logs from before you raided with the guild)", AutoSize = true, ForeColor = SystemColors.GrayText, Margin = new Padding(6, 6, 0, 0) });
@@ -242,6 +245,7 @@ public sealed class MainForm : Form
         var box = new GroupBox { Text = title, Dock = DockStyle.Fill, AutoSize = true, Padding = new Padding(10, 6, 10, 8), Margin = new Padding(10, 8, 10, 0) };
         box.Font = new Font(SystemFonts.MessageBoxFont ?? DefaultFont, FontStyle.Bold);
         var stack = new TableLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, ColumnCount = 1 };
+        stack.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         foreach (var row in rows)
         {
             row.Font = DefaultFont;
@@ -284,16 +288,32 @@ public sealed class MainForm : Form
 
     // ---------- 1. Key ----------
 
+    /// <summary>A key, found anywhere in what was pasted (say the whole "parchies-combat setup pc_…" line).</summary>
+    static readonly System.Text.RegularExpressions.Regex KeyIn = new(@"pc_[A-Za-z0-9_\-]{20,}");
+
+    /// <summary>Saves the key as soon as one is pasted in, with no need to press Save.</summary>
+    void KeyTyped()
+    {
+        if (KeyIn.Match(_keyBox.Text) is { Success: true } found && found.Value != _settings.Key)
+        {
+            SaveKey();
+        }
+    }
+
     void SaveKey()
     {
-        var key = _keyBox.Text.Trim();
-        if (!key.StartsWith("pc_", StringComparison.Ordinal) || key.Length < 20)
+        if (KeyIn.Match(_keyBox.Text) is not { Success: true } found)
         {
             Status(_keyStatus, "That doesn't look like a key: it starts with pc_. Copy it from the DPS page.", Bad);
             return;
         }
+        var key = found.Value;
         _settings.Key = key;
         _settings.Save();
+        if (_keyBox.Text != key)
+        {
+            _keyBox.Text = key;
+        }
         _uploader?.Dispose();
         _uploader = null;
         ShowKey();
