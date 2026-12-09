@@ -10,13 +10,22 @@ public sealed record RaidNight(
     [property: JsonPropertyName("from")] long From,
     [property: JsonPropertyName("to")] long To);
 
-/// <summary>What one log had for one raid night.</summary>
-public sealed record NightCombat(RaidNight Night, LogFile Log, List<CombatEvent> Events);
+/// <summary>
+/// What one log had for one raid night. From and To (Unix seconds UTC) are the part of the night the file covers:
+/// the whole night, unless the file starts or ends during it (a log rotated out mid-raid), so that a rotated-out log
+/// and the live log can each send their part of the same night without one replacing the other.
+/// </summary>
+public sealed record NightCombat(RaidNight Night, LogFile Log, List<CombatEvent> Events, long From, long To);
+
+/// <summary>How a backfill went.</summary>
+/// <param name="Skipped">Rotated-out logs left alone because they had been sent before.</param>
+public sealed record BackfillResult(int Logs, int Skipped, int Nights, long Events);
 
 /// <summary>
 /// Sends past raids: the combat in your logs inside the site's raid-night windows, one upload per night per
-/// character. Nothing outside those windows is read into an upload. Sending a night again replaces it, so
-/// backfilling twice is harmless.
+/// file. Nothing outside those windows is read into an upload. Sending a night again replaces it, so backfilling
+/// twice is harmless. Old logs rotated out by a log tool (eqlog_Name_pq.proj.2026-11-29.bak.zip) are read too, and
+/// remembered once sent, so the next backfill skips them.
 /// </summary>
 public static class Backfill
 {
@@ -26,19 +35,17 @@ public static class Backfill
     /// </summary>
     public static List<NightCombat> Find(LogFile log, IReadOnlyList<RaidNight> nights, CancellationToken cancel = default)
     {
-        var found = new Dictionary<RaidNight, List<CombatEvent>>();
+        var found = new Dictionary<RaidNight, (List<CombatEvent> Events, long First, long Last)>();
         if (nights.Count == 0)
         {
             return [];
         }
         var starts = nights.Select(n => n.From).ToArray();
         var parser = new LogParser(log.Character);
+        long? fileFirst = null, fileLast = null;
 
-        using var stream = log.OpenShared();
-        using var reader = new StreamReader(stream, Encoding.Latin1);
-        string? line;
         var count = 0;
-        while ((line = reader.ReadLine()) != null)
+        foreach (var line in log.Lines())
         {
             if (++count % 100_000 == 0)
             {
@@ -49,6 +56,8 @@ public static class Backfill
             {
                 continue;
             }
+            fileFirst ??= time;
+            fileLast = time;
 
             // The last night starting at or before this line, if the line is inside it.
             var i = Array.BinarySearch(starts, time.Value);
@@ -61,49 +70,115 @@ public static class Backfill
                 continue;
             }
 
-            if (parser.Parse(line) is { } e)
+            var night = nights[i];
+            var e = parser.Parse(line);
+            if (!found.TryGetValue(night, out var seen))
             {
-                if (!found.TryGetValue(nights[i], out var events))
+                if (e == null)
                 {
-                    found[nights[i]] = events = [];
+                    continue;
                 }
-                events.Add(e);
+                seen = ([], time.Value, time.Value);
             }
+            if (e != null)
+            {
+                seen.Events.Add(e);
+            }
+            found[night] = seen with { Last = time.Value };
         }
 
-        return found.Select(f => new NightCombat(f.Key, log, f.Value)).OrderBy(n => n.Night.From).ToList();
+        // The part of each night the file covers: from the night's start, unless the file begins during the night;
+        // to its end, unless the file ends during it.
+        return found
+            .Select(f => new NightCombat(f.Key, log, f.Value.Events,
+                fileFirst <= f.Key.From ? f.Key.From : f.Value.First,
+                fileLast >= f.Key.To - 1 ? f.Key.To : f.Value.Last + 1))
+            .OrderBy(n => n.Night.From)
+            .ToList();
     }
 
+    /// <summary>The key a sent rotated-out log is remembered by: its name and size.</summary>
+    static string Remembered(LogFile log) => $"{System.IO.Path.GetFileName(log.Path)}|{log.Length}";
+
+    /// <summary>Whether this rotated-out log was sent in full by an earlier backfill.</summary>
+    public static bool SentBefore(LogFile log, Settings settings) => log.IsArchive && settings.SentArchives.Contains(Remembered(log));
+
     /// <summary>
-    /// Sends each night's combat. A log the site refuses (not one of your characters) is skipped with a message;
-    /// a refused key stops it. Returns the number of events sent.
+    /// Reads each log in turn and sends its raid nights before reading the next, so even several big logs never
+    /// sit in memory at once. With no uploader, it only reads and reports (a preview). Rotated-out logs sent before
+    /// are skipped unless <paramref name="again"/>; once one is sent in full it is remembered in the settings. A log
+    /// the site refuses (not one of your characters) is skipped with a message, with that character's other logs; a
+    /// refused key stops it.
     /// </summary>
-    public static async Task<long> SendAsync(IEnumerable<NightCombat> nights, Uploader uploader, Action<string> report, CancellationToken cancel = default)
+    public static async Task<BackfillResult> RunAsync(
+        IReadOnlyList<LogFile> logs,
+        IReadOnlyList<RaidNight> nights,
+        Uploader? uploader,
+        Settings settings,
+        bool again,
+        Action<string> report,
+        CancellationToken cancel = default)
     {
-        long sent = 0;
+        int read = 0, skipped = 0, nightCount = 0;
+        long events = 0;
         var refused = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var night in nights)
+        foreach (var log in logs)
         {
             cancel.ThrowIfCancellationRequested();
-            if (refused.Contains(night.Log.Character))
+            var name = System.IO.Path.GetFileName(log.Path);
+            if (refused.Contains(log.Character))
             {
                 continue;
             }
+            if (!again && SentBefore(log, settings))
+            {
+                skipped++;
+                continue;
+            }
+
+            report($"Reading {name} ({log.Length / 1_048_576.0:N0} MB{(log.IsZip ? ", zipped" : "")})…");
+            var found = await Task.Run(() => Find(log, nights, cancel), cancel);
+            read++;
+            var logEvents = found.Sum(n => n.Events.Count);
+            report($"{name}: {found.Count} raid nights, {logEvents:N0} events.");
+            if (uploader == null)
+            {
+                foreach (var night in found)
+                {
+                    report($"  {night.Night.Date}  {night.Events.Count,9:N0}  {night.Night.Name}");
+                }
+                nightCount += found.Count;
+                events += logEvents;
+                continue;
+            }
+
             try
             {
-                foreach (var body in Uploader.Split(night.Log, night.Night.From, night.Night.To, night.Events))
+                foreach (var night in found)
                 {
-                    await uploader.SendAsync(body, cancel);
-                    sent += body.Events.Count;
+                    cancel.ThrowIfCancellationRequested();
+                    foreach (var body in Uploader.Split(log, night.From, night.To, night.Events))
+                    {
+                        await uploader.SendAsync(body, cancel);
+                        events += body.Events.Count;
+                    }
+                    nightCount++;
+                    report($"Sent {night.Night.Date} ({night.Night.Name}): {night.Events.Count:N0} events from {log.Character}'s log.");
                 }
-                report($"Sent {night.Night.Date} ({night.Night.Name}): {night.Events.Count:N0} events from {night.Log.Character}'s log.");
             }
             catch (UserError ex) when (ex.StatusCode == 403)
             {
-                refused.Add(night.Log.Character);
-                report($"Not sending {night.Log.Character}'s log: {ex.Message}");
+                refused.Add(log.Character);
+                report($"Not sending {log.Character}'s logs: {ex.Message}");
+                continue;
+            }
+
+            if (log.IsArchive && !settings.SentArchives.Contains(Remembered(log)))
+            {
+                settings.SentArchives.Add(Remembered(log));
+                settings.Save();
             }
         }
-        return sent;
+        return new BackfillResult(read, skipped, nightCount, events);
     }
 }

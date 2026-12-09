@@ -60,10 +60,12 @@ static void Help()
           parchies-combat upload <log> [time span]
               Sends the combat in the time span. Sending the same span again replaces it; nothing counts twice.
 
-          parchies-combat backfill <log> [--preview]
+          parchies-combat backfill <log> [--preview] [--again]
               Sends your past raids: only the combat inside the raid nights Parchies knows of (OpenDKP and
-              Parchies raids), one upload per night, for every character's log in the folder. With --preview,
-              lists the nights it found and sends nothing. Sending a night again replaces it.
+              Parchies raids), one upload per night, for every character's log in the folder, including old
+              logs a log tool rotated out (eqlog_Name_pq.proj.2026-11-29.bak.zip). With --preview, lists the
+              nights it found and sends nothing. Sending a night again replaces it. Rotated-out logs are
+              remembered once sent and skipped next time, unless --again.
 
           parchies-combat watch <log> [--every <seconds>]
               Sends new combat as you play (every 30 seconds unless --every). Start it before the raid;
@@ -142,36 +144,27 @@ static async Task<int> Upload(Options options)
 static async Task<int> BackfillNights(Options options)
 {
     var path = options.Positional ?? throw new UserError("Give your EverQuest folder (or one log file).");
-    var logs = LogFile.AllAt(path);
+    var logs = LogFile.ForBackfill(path);
     if (logs.Count == 0)
     {
         throw new UserError($"There are no EverQuest logs in {path}.");
     }
 
-    using var uploader = new Uploader(Settings.Load());
+    var settings = Settings.Load();
+    using var uploader = new Uploader(settings);
     var nights = await uploader.RaidNightsAsync();
-    Console.WriteLine($"Parchies knows {nights.Count:N0} raid nights. Reading {logs.Count} log(s)...");
+    var archives = logs.Count(l => l.IsArchive);
+    Console.WriteLine($"Parchies knows {nights.Count:N0} raid nights. {logs.Count - archives} live log(s), {archives} rotated-out log(s).");
 
-    var found = new List<NightCombat>();
-    foreach (var log in logs)
+    var preview = options.Get("preview") != null;
+    var result = await Backfill.RunAsync(logs, nights, preview ? null : uploader, settings, again: options.Get("again") != null, Console.WriteLine);
+    if (result.Skipped > 0)
     {
-        var mine = Backfill.Find(log, nights);
-        Console.WriteLine($"  {log.Character}: {mine.Count} raid nights, {mine.Sum(n => n.Events.Count):N0} events");
-        found.AddRange(mine);
+        Console.WriteLine($"{result.Skipped} rotated-out log(s) were sent before and left alone (--again sends them again).");
     }
-
-    if (options.Get("preview") != null)
-    {
-        foreach (var night in found)
-        {
-            Console.WriteLine($"  {night.Night.Date}  {night.Log.Character,-15} {night.Events.Count,9:N0}  {night.Night.Name}");
-        }
-        Console.WriteLine("Nothing was sent.");
-        return 0;
-    }
-
-    var sent = await Backfill.SendAsync(found, uploader, Console.WriteLine);
-    Console.WriteLine($"Done: {sent:N0} events sent.");
+    Console.WriteLine(preview
+        ? $"Nothing was sent: {result.Nights} raid nights, {result.Events:N0} events would go."
+        : $"Done: {result.Nights} raid nights, {result.Events:N0} events sent.");
     return 0;
 }
 

@@ -432,24 +432,25 @@ public sealed class MainForm : Form
 
     async Task SendPastRaids()
     {
-        var found = await FindPastRaids();
-        if (found == null)
+        var uploader = GetUploader();
+        var folder = Folder();
+        if (uploader == null || folder == null)
         {
-            return;
-        }
-        if (found.Count == 0)
-        {
-            MessageBox.Show(this, "Your logs have no combat from the raid nights Parchies knows of.", "Send past raid nights");
             return;
         }
 
-        var events = found.Sum(n => n.Events.Count);
-        var nights = found.Select(n => n.Night.Date).Distinct().Count();
-        var characters = string.Join(", ", found.Select(n => n.Log.Character).Distinct());
+        // Says what it will read before reading any of it: old logs can be hundreds of MB each.
+        var logs = LogFile.ForBackfill(folder);
+        var fresh = logs.Where(l => !Backfill.SentBefore(l, _settings)).ToList();
+        var archives = fresh.Count(l => l.IsArchive);
+        var skipped = logs.Count - fresh.Count;
+        var megabytes = fresh.Sum(l => l.Length) / 1_048_576.0;
+        var what = $"{fresh.Count - archives} live log(s)" + (archives > 0 ? $" and {archives} old rotated-out log(s)" : "") +
+                   $", {megabytes:N0} MB in all" + (skipped > 0 ? $" ({skipped} old log(s) sent before are skipped)" : "");
         var answer = MessageBox.Show(this,
-            $"Found {events:N0} combat events from {nights} raid nights in {characters}'s log(s).\n\n" +
+            $"This reads {what}, and sends the combat from the raid nights Parchies knows of.\n\n" +
             "Only combat inside those raid nights is sent; nothing else from your logs. Sending a night again " +
-            "replaces it, so this is safe to repeat.\n\nSend them now?",
+            "replaces it, so this is safe to repeat. Big logs take a while: you can keep playing.\n\nGo ahead?",
             "Send past raid nights", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
         if (answer != DialogResult.Yes)
         {
@@ -458,9 +459,12 @@ public sealed class MainForm : Form
 
         await Busy(async () =>
         {
-            var uploader = GetUploader()!;
-            var sent = await Task.Run(() => Backfill.SendAsync(found, uploader, message => BeginInvoke(() => Report(message))));
-            Report($"Past raids done: {sent:N0} events sent.");
+            Report("Asking Parchies for its raid nights…");
+            var nights = await uploader.RaidNightsAsync();
+            Report($"Parchies knows {nights.Count:N0} raid nights.");
+            var result = await Task.Run(() => Backfill.RunAsync(fresh, nights, uploader, _settings, again: false,
+                message => BeginInvoke(() => Report(message))));
+            Report($"Past raids done: {result.Nights:N0} raid nights, {result.Events:N0} events sent from {result.Logs} log(s).");
         });
     }
 

@@ -86,6 +86,12 @@ In a folder, the logs are the `eqlog_Name_server.txt` files in it and in its `Lo
 (`eqlog_Name_pq.proj - Copy.txt`, `eqlog_Name_pq.proj.old.txt`) are left out. A log file you pick yourself is used
 whatever it's called, as long as it starts `eqlog_Name_`.
 
+**Send past raid nights** also reads old logs that a log tool such as PQ Companion has rotated out:
+`eqlog_Name_pq.proj.2026-11-29.bak`, `.bak.txt` or zipped `.bak.zip` (read straight from the zip, never
+unpacked). Each is sent once and remembered (by name and size, in your settings), so the next backfill skips it;
+`parchies-combat backfill . --again` sends them again. When a log was rotated out mid-raid, each file sends only
+its own part of that night, so neither replaces the other.
+
 ## Building it yourself
 
 You need the [.NET 10 SDK](https://dotnet.microsoft.com/download).
