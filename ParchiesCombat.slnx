@@ -1,5 +1,6 @@
 <Solution>
   <Folder Name="/src/">
+    <Project Path="src/ParchiesCombat.Core/ParchiesCombat.Core.csproj" />
     <Project Path="src/ParchiesCombat/ParchiesCombat.csproj" />
   </Folder>
   <Folder Name="/tests/">

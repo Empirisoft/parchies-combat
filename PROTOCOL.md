@@ -40,8 +40,26 @@ Content-Encoding: gzip        (optional, recommended)
 Answers are JSON. Success is `200 { "id": "...", "accepted": 1234, "message": "..." }`. Failure is an HTTP error
 with `{ "message": "..." }` (401: unknown or revoked key; 403: not your character; 400: bad upload).
 
-Limits: 40,000 events per upload; names, spells and zones up to 64 characters; times no more than 30 days old
-or 10 minutes ahead of the server's clock.
+Limits: 40,000 events per upload; names, spells and zones up to 64 characters; times from 2020 on, and no more
+than 10 minutes ahead of the server's clock. Old raids are welcome: the merge sets aside a log that disagrees with
+the rest.
+
+## Raid nights
+
+```
+GET /api/combat/raid-nights
+```
+
+Every raid night the site knows of, oldest first, for backfilling: OpenDKP's raids (one per US Eastern date) and
+Parchies' own. No key needed.
+
+```json
+[ { "date": "2024-11-02", "name": "Sky plus dragons", "from": 1730577600, "to": 1730617200 } ]
+```
+
+`from` and `to` are the night's window in Unix seconds UTC: 4 pm to 3 am Eastern by default, widened to cover a
+Parchies raid's ticks. A backfill sends one upload per night per log, spanning exactly that window, with only the
+events inside it.
 
 ## Events
 

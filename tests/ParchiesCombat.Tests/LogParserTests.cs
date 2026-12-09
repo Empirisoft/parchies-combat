@@ -21,9 +21,10 @@ public class LogParserTests
     [Fact]
     public void Local_time_is_converted_to_utc()
     {
-        var melbourne = TimeZoneInfo.FindSystemTimeZoneById("Australia/Melbourne");
-        var parser = new LogParser("Hogfather", melbourne);
-        // 10:25:22 on 1 Oct 2024 in Melbourne (AEST, UTC+10, before daylight saving began on 6 Oct) is 00:25:22 UTC.
+        // A fixed UTC+10 zone (the tests run without ICU, so zones can't be looked up by IANA name on Windows).
+        var plusTen = TimeZoneInfo.CreateCustomTimeZone("Test+10", TimeSpan.FromHours(10), "UTC+10", "UTC+10");
+        var parser = new LogParser("Hogfather", plusTen);
+        // 10:25:22 at UTC+10 is 00:25:22 UTC.
         Assert.Equal(StampTime - 10 * 3600, parser.Parse(Stamp + "an armadillo died.")!.Time);
     }
 

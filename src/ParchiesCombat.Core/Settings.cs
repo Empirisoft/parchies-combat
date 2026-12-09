@@ -18,6 +18,11 @@ public sealed class Settings
     [JsonPropertyName("key")]
     public string? Key { get; set; }
 
+    /// <summary>Your EverQuest folder, as last chosen in the window app.</summary>
+    [JsonPropertyName("everQuestFolder")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? EverQuestFolder { get; set; }
+
     /// <summary>Where settings.json is kept: PARCHIES_COMBAT_HOME if set (for testing), otherwise your profile.</summary>
     public static string Folder =>
         Environment.GetEnvironmentVariable("PARCHIES_COMBAT_HOME") is { Length: > 0 } home

@@ -32,47 +32,59 @@ Don't take our word for it:
 
 - **Read the code.** It's short. `LogParser.cs` is the whole list of what is kept.
 - **Build it yourself** (below) instead of downloading anything.
-- **Run `preview` first.** It writes exactly what would be sent to a file and sends nothing.
+- **Preview first.** The app's **Preview** (or the command line's `preview`) shows exactly what would be sent, and sends nothing.
 
 ## Getting started
 
 1. Log in to Parchies with Discord and claim your main on **My Pig**.
 2. On the **DPS** page, get your upload key. It's shown once; keep it like a password. Getting a new one turns the
    old one off.
-3. Turn logging on in EverQuest: `/log on`.
-4. Get the client: download `parchies-combat.exe` from the
-   [latest release](https://github.com/Empirisoft/parchies-combat/releases/latest) (64-bit Windows; nothing else
-   to install) and put it somewhere handy, such as your EverQuest folder. Or build it yourself (below).
+3. Download **`ParchiesCombat.exe`** from the
+   [latest release](https://github.com/Empirisoft/parchies-combat/releases/latest) and run it (64-bit Windows;
+   nothing else to install). Or build it yourself (below).
 
-   Windows may say it "protected your PC", because the exe isn't signed: choose **More info**, then **Run anyway**.
-   To check your download is the published one, compare `Get-FileHash parchies-combat.exe` (in PowerShell) with
-   the SHA-256 on the release page.
+   Windows may say it "protected your PC", because the app isn't signed: choose **More info**, then **Run anyway**.
+   To check your download is the published one, compare `Get-FileHash ParchiesCombat.exe` (in PowerShell) with the
+   SHA-256 on the release page.
 
-5. Open a command prompt in the folder with the exe, and save your key:
+4. Paste your key and press **Save key**.
+5. Check **Your logs**: the app finds your EverQuest folder and lists its logs. Use **Folder…** to pick another
+   folder, or **Log file…** to send just one log. No logs? Type `/log on` in game and leave it on.
+6. Press **Start sending** before the raid. New combat is sent every 30 seconds while you play.
+7. Once, press **Send past raid nights…** to send your old raids (see below). **Preview what would be sent…** shows
+   every event first, in plain words, and can save the exact upload.
 
-   ```
-   parchies-combat setup <your key>
-   ```
+Logs are only accepted from **your own characters** (your claimed main and its alts on Parchies). Sending the same
+time span again replaces what you sent before, so nothing is ever counted twice.
 
-6. Before a raid, start it watching your log (Ctrl+C to stop):
+### Past raid nights
 
-   ```
-   parchies-combat watch .
-   ```
+Parchies lists every raid night it knows of: OpenDKP's raids (one per US Eastern date) and its own. A night runs
+from 4 pm to 3 am Eastern, widened to cover a Parchies raid's ticks. **Send past raid nights** sends only the
+combat inside those windows, one upload per night per character, and nothing else from your logs. Old raids help:
+because the totals are agreed by many logs, a log that disagrees with the rest can be set aside.
 
-   Or send a raid afterwards:
+### The command line
 
-   ```
-   parchies-combat preview . --since 4h     (look first, if you like)
-   parchies-combat upload  . --since 4h
-   ```
+`parchies-combat.exe`, in the same release, does the same from a command prompt:
 
-   The `.` means "this folder" (your EverQuest folder, if the exe is there): the log played most recently is used.
-   From anywhere else, give the folder instead, e.g. `"C:\EverQuest"`.
+```
+parchies-combat setup <your key>
+parchies-combat watch .                    send as you play (Ctrl+C to stop)
+parchies-combat backfill . --preview       list the past raid nights in your logs, send nothing
+parchies-combat backfill .                 send them
+parchies-combat preview . --since 4h       write the exact upload to a file, send nothing
+parchies-combat upload . --since 4h        send a span of time
+```
 
-Run `parchies-combat help` for every option. Logs are only accepted from **your own characters** (your claimed
-main and its alts on Parchies). Sending the same time span again replaces what you sent before, so nothing is ever
-counted twice.
+`.` means "this folder" (run it from your EverQuest folder); otherwise give the folder, or one log file. Run
+`parchies-combat help` for every option.
+
+### Which logs
+
+In a folder, the logs are the `eqlog_Name_server.txt` files in it and in its `Logs` folder. Copies and backups
+(`eqlog_Name_pq.proj - Copy.txt`, `eqlog_Name_pq.proj.old.txt`) are left out. A log file you pick yourself is used
+whatever it's called, as long as it starts `eqlog_Name_`.
 
 ## Building it yourself
 
@@ -82,11 +94,14 @@ You need the [.NET 10 SDK](https://dotnet.microsoft.com/download).
 git clone https://github.com/Empirisoft/parchies-combat.git
 cd parchies-combat
 dotnet test
+dotnet publish src/ParchiesCombat.Gui -c Release -r win-x64 --self-contained -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -p:DebugType=none -o artifacts/win-x64
 dotnet publish src/ParchiesCombat -c Release -r win-x64 --self-contained -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -p:DebugType=none -o artifacts/win-x64
 ```
 
-The exe is in `artifacts/win-x64`. That is the command the release exe is built with. Or skip the exe and run it
-straight from the source: `dotnet run --project src/ParchiesCombat -- <command>`.
+The two exes are in `artifacts/win-x64`: those are the commands the release is built with.
+
+The code: `src/ParchiesCombat.Core` reads logs (`LogParser.cs` is the whole list of what is kept) and sends them;
+`src/ParchiesCombat.Gui` is the window app; `src/ParchiesCombat` is the command line.
 
 ## How the totals are agreed (in progress)
 

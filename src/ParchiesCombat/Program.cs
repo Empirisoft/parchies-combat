@@ -1,5 +1,4 @@
 using System.Globalization;
-using System.Text;
 using ParchiesCombat;
 
 // parchies-combat: sends the combat lines of your EverQuest log to Parchies, which puts every raider's view of a
@@ -32,6 +31,8 @@ static async Task<int> Run(string[] args)
             return Preview(options);
         case "upload":
             return await Upload(options);
+        case "backfill":
+            return await BackfillNights(options);
         case "watch":
             return await Watch(options);
         case "version":
@@ -58,6 +59,11 @@ static void Help()
 
           parchies-combat upload <log> [time span]
               Sends the combat in the time span. Sending the same span again replaces it; nothing counts twice.
+
+          parchies-combat backfill <log> [--preview]
+              Sends your past raids: only the combat inside the raid nights Parchies knows of (OpenDKP and
+              Parchies raids), one upload per night, for every character's log in the folder. With --preview,
+              lists the nights it found and sends nothing. Sending a night again replaces it.
 
           parchies-combat watch <log> [--every <seconds>]
               Sends new combat as you play (every 30 seconds unless --every). Start it before the raid;
@@ -133,9 +139,49 @@ static async Task<int> Upload(Options options)
     return 0;
 }
 
+static async Task<int> BackfillNights(Options options)
+{
+    var path = options.Positional ?? throw new UserError("Give your EverQuest folder (or one log file).");
+    var logs = LogFile.AllAt(path);
+    if (logs.Count == 0)
+    {
+        throw new UserError($"There are no EverQuest logs in {path}.");
+    }
+
+    using var uploader = new Uploader(Settings.Load());
+    var nights = await uploader.RaidNightsAsync();
+    Console.WriteLine($"Parchies knows {nights.Count:N0} raid nights. Reading {logs.Count} log(s)...");
+
+    var found = new List<NightCombat>();
+    foreach (var log in logs)
+    {
+        var mine = Backfill.Find(log, nights);
+        Console.WriteLine($"  {log.Character}: {mine.Count} raid nights, {mine.Sum(n => n.Events.Count):N0} events");
+        found.AddRange(mine);
+    }
+
+    if (options.Get("preview") != null)
+    {
+        foreach (var night in found)
+        {
+            Console.WriteLine($"  {night.Night.Date}  {night.Log.Character,-15} {night.Events.Count,9:N0}  {night.Night.Name}");
+        }
+        Console.WriteLine("Nothing was sent.");
+        return 0;
+    }
+
+    var sent = await Backfill.SendAsync(found, uploader, Console.WriteLine);
+    Console.WriteLine($"Done: {sent:N0} events sent.");
+    return 0;
+}
+
 static async Task<int> Watch(Options options)
 {
-    var log = options.Log();
+    var path = options.Positional ?? throw new UserError("Give your EverQuest folder (or one log file).");
+    if (!Directory.Exists(path) && !File.Exists(path))
+    {
+        throw new UserError($"Can't find {path}.");
+    }
     var every = TimeSpan.FromSeconds(Math.Clamp(options.Int("every") ?? 30, 10, 600));
     using var uploader = new Uploader(Settings.Load());
     using var stop = new CancellationTokenSource();
@@ -145,94 +191,11 @@ static async Task<int> Watch(Options options)
         stop.Cancel();
     };
 
-    var parser = new LogParser(log.Character);
-    var pending = new List<CombatEvent>();
-    long? spanFrom = null;
-    long lastLineTime = 0;
-    var position = new FileInfo(log.Path).Length; // only what is written from now on
-    var partial = "";
-
-    Console.WriteLine($"Watching {log.Path} as {log.Character}. Sending every {every.TotalSeconds:0} seconds; Ctrl+C to stop.");
-    var nextSend = DateTime.UtcNow + every;
-    while (true)
-    {
-        var stopping = stop.IsCancellationRequested;
-
-        // Read whatever EverQuest has added.
-        var length = new FileInfo(log.Path).Length;
-        if (length < position)
-        {
-            position = 0; // the log was cleared or replaced
-        }
-        if (length > position)
-        {
-            using var stream = log.OpenShared();
-            stream.Seek(position, SeekOrigin.Begin);
-            var bytes = new byte[length - position];
-            stream.ReadExactly(bytes);
-            position = length;
-
-            var lines = (partial + Encoding.Latin1.GetString(bytes)).Split('\n');
-            partial = lines[^1]; // a line EQ hasn't finished writing yet
-            foreach (var raw in lines[..^1])
-            {
-                var line = raw.TrimEnd('\r');
-                if (parser.TimeOf(line) is { } t)
-                {
-                    lastLineTime = Math.Max(lastLineTime, t);
-                    spanFrom ??= t;
-                }
-                if (parser.Parse(line) is { } e)
-                {
-                    pending.Add(e);
-                }
-            }
-        }
-
-        if (spanFrom != null && (DateTime.UtcNow >= nextSend || stopping))
-        {
-            // A second is complete once a later one has started; when stopping, everything is.
-            var cutoff = stopping ? lastLineTime + 1 : lastLineTime;
-            var ready = pending.Where(e => e.Time < cutoff).ToList();
-            if (cutoff > spanFrom && ready.Count > 0)
-            {
-                try
-                {
-                    foreach (var body in Uploader.Split(log, spanFrom.Value, cutoff, ready))
-                    {
-                        var answer = await uploader.SendAsync(body, CancellationToken.None);
-                        Console.WriteLine($"{DateTime.Now:HH:mm:ss} sent {body.Events.Count:N0} events. {answer.Message}".TrimEnd());
-                    }
-                    pending.RemoveAll(e => e.Time < cutoff);
-                    spanFrom = cutoff;
-                }
-                catch (UserError ex)
-                {
-                    // Kept, and tried again next time.
-                    Console.WriteLine($"{DateTime.Now:HH:mm:ss} not sent ({ex.Message}); will try again.");
-                    if (stopping)
-                    {
-                        Console.WriteLine("Stopped with some combat unsent: run upload with --since to send it.");
-                    }
-                }
-            }
-            nextSend = DateTime.UtcNow + every;
-        }
-
-        if (stopping)
-        {
-            Console.WriteLine("Stopped.");
-            return 0;
-        }
-        try
-        {
-            await Task.Delay(TimeSpan.FromSeconds(2), stop.Token);
-        }
-        catch (TaskCanceledException)
-        {
-            // Ctrl+C: one more pass to send what's left.
-        }
-    }
+    Console.WriteLine($"Watching {Path.GetFullPath(path)}. Sending every {every.TotalSeconds:0} seconds; Ctrl+C to stop.");
+    var watcher = new LogWatcher(path, uploader, every, message => Console.WriteLine($"{DateTime.Now:HH:mm:ss} {message}"));
+    await watcher.RunAsync(stop.Token);
+    Console.WriteLine($"Stopped. {watcher.EventsSent:N0} events sent.");
+    return 0;
 }
 
 static void Summarise(LogFile log, long from, long to, ReadResult read)
@@ -261,11 +224,9 @@ sealed class Options
         {
             if (args[i].StartsWith("--", StringComparison.Ordinal))
             {
-                if (i + 1 >= args.Length)
-                {
-                    throw new UserError($"{args[i]} needs a value.");
-                }
-                options._named[args[i][2..]] = args[++i];
+                // A flag on its own (--preview) is "true"; otherwise the next word is its value.
+                var hasValue = i + 1 < args.Length && !args[i + 1].StartsWith("--", StringComparison.Ordinal);
+                options._named[args[i][2..]] = hasValue ? args[++i] : "true";
             }
             else if (options.Positional == null)
             {

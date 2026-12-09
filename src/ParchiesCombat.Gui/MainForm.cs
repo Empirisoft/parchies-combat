@@ -1,0 +1,584 @@
+using System.Diagnostics;
+
+namespace ParchiesCombat.Gui;
+
+/// <summary>
+/// The whole app: save your key, pick your EverQuest folder, press Start. Past raid nights can be sent too, and
+/// Preview shows, in plain words, exactly what would be sent.
+/// </summary>
+public sealed class MainForm : Form
+{
+    const string DpsPage = "https://parchies.dungey.com.au/Dps";
+    const string SourcePage = "https://github.com/Empirisoft/parchies-combat";
+
+    static readonly Color Maroon = Color.FromArgb(0x5a, 0x0c, 0x33);
+    static readonly Color HotPink = Color.FromArgb(0xff, 0x69, 0xb4);
+    static readonly Color Good = Color.FromArgb(0x1e, 0x7b, 0x34);
+    static readonly Color Bad = Color.FromArgb(0xb0, 0x20, 0x30);
+
+    readonly Settings _settings;
+
+    readonly TextBox _keyBox = new() { UseSystemPasswordChar = true, Dock = DockStyle.Fill, PlaceholderText = "Paste your key from the DPS page (pc_...)" };
+    readonly Button _saveKey = new() { Text = "Save key", AutoSize = true };
+    readonly Label _keyStatus = new() { AutoSize = true };
+
+    readonly TextBox _folderBox = new() { Dock = DockStyle.Fill, PlaceholderText = @"C:\EverQuest, or C:\EverQuest\eqlog_Name_pq.proj.txt" };
+    readonly Button _browse = new() { Text = "Folder…", AutoSize = true };
+    readonly Button _browseFile = new() { Text = "Log file…", AutoSize = true };
+    readonly Label _logStatus = new() { AutoSize = true, MaximumSize = new Size(560, 0) };
+
+    readonly Button _start = new() { Text = "▶  Start sending", Height = 44, Width = 220, Font = new Font("Segoe UI", 12f, FontStyle.Bold) };
+    readonly Label _sendStatus = new() { AutoSize = true, MaximumSize = new Size(560, 0) };
+    readonly Button _backfill = new() { Text = "Send past raid nights…", AutoSize = true };
+    readonly Button _preview = new() { Text = "Preview what would be sent…", AutoSize = true };
+
+    readonly TextBox _activity = new()
+    {
+        Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, Dock = DockStyle.Fill,
+        BackColor = SystemColors.Window, Font = new Font("Consolas", 9f)
+    };
+
+    readonly System.Windows.Forms.Timer _tick = new() { Interval = 1000 };
+
+    CancellationTokenSource? _stop;
+    Task? _watching;
+    LogWatcher? _watcher;
+    Uploader? _uploader;
+    bool _busy;
+    bool _closeWhenStopped;
+
+    public MainForm()
+    {
+        _settings = Settings.Load();
+
+        Text = "Parchies Combat";
+        Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
+        ClientSize = new Size(640, 700);
+        MinimumSize = new Size(560, 600);
+        StartPosition = FormStartPosition.CenterScreen;
+
+        Controls.Add(BuildLayout());
+
+        _saveKey.Click += (_, _) => SaveKey();
+        _keyBox.KeyDown += (_, e) =>
+        {
+            if (e.KeyCode == Keys.Enter)
+            {
+                SaveKey();
+                e.SuppressKeyPress = true;
+            }
+        };
+        _browse.Click += (_, _) => BrowseFolder();
+        _browseFile.Click += (_, _) => BrowseFile();
+        _folderBox.Leave += (_, _) => FolderChanged();
+        _start.Click += async (_, _) => await StartOrStop();
+        _backfill.Click += async (_, _) => await SendPastRaids();
+        _preview.Click += async (_, _) => await Preview();
+        _tick.Tick += (_, _) => ShowSending();
+        FormClosing += OnClosing;
+
+        _keyBox.Text = _settings.Key ?? "";
+        _folderBox.Text = _settings.EverQuestFolder ?? FindEverQuest() ?? "";
+        ShowKey();
+        FolderChanged();
+        ShowSending();
+        Report($"{Uploader.ClientName} ready. Combat only: chat is never read or sent.");
+    }
+
+    // ---------- Layout ----------
+
+    Control BuildLayout()
+    {
+        var root = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, Padding = new Padding(0) };
+        root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+
+        // Header, in Parchies' colours
+        var header = new Panel { Dock = DockStyle.Fill, BackColor = Maroon, Height = 74, Margin = new Padding(0) };
+        header.Controls.Add(new Label
+        {
+            Text = "Shares your EverQuest combat with Parchies. Never your chat.",
+            ForeColor = Color.White, AutoSize = true, Location = new Point(14, 46)
+        });
+        header.Controls.Add(new Label
+        {
+            Text = "🐷 Parchies Combat", ForeColor = HotPink, AutoSize = true, Location = new Point(10, 8),
+            Font = new Font("Segoe UI", 16f, FontStyle.Bold)
+        });
+        root.Controls.Add(header);
+
+        // 1. Key
+        var getKey = Link("Get your key on the DPS page", DpsPage);
+        root.Controls.Add(Group("1.  Your upload key", Row(_keyBox, _saveKey), Flow(_keyStatus, getKey)));
+
+        // 2. Folder
+        var browse = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0) };
+        browse.Controls.Add(_browse);
+        browse.Controls.Add(_browseFile);
+        root.Controls.Add(Group("2.  Your logs", Row(_folderBox, browse), _logStatus));
+
+        // 3. Send
+        var buttons = Flow(_backfill, _preview);
+        root.Controls.Add(Group("3.  Send your combat", Flow(_start, _sendStatus), buttons));
+
+        // Activity
+        var activity = new GroupBox { Text = "What it's doing", Dock = DockStyle.Fill, Padding = new Padding(8) };
+        activity.Controls.Add(_activity);
+        root.Controls.Add(activity);
+
+        // Footer
+        var version = new Label { Text = "v" + Uploader.ClientName.Split('/')[1], AutoSize = true, ForeColor = SystemColors.GrayText, Margin = new Padding(12, 6, 3, 3) };
+        root.Controls.Add(Flow(Link("What is sent, and what never is", DpsPage), Link("Source code", SourcePage), version));
+
+        return root;
+    }
+
+    static GroupBox Group(string title, params Control[] rows)
+    {
+        var box = new GroupBox { Text = title, Dock = DockStyle.Fill, AutoSize = true, Padding = new Padding(10, 6, 10, 8), Margin = new Padding(10, 8, 10, 0) };
+        box.Font = new Font(SystemFonts.MessageBoxFont ?? DefaultFont, FontStyle.Bold);
+        var stack = new TableLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, ColumnCount = 1 };
+        foreach (var row in rows)
+        {
+            row.Font = DefaultFont;
+            stack.Controls.Add(row);
+        }
+        box.Controls.Add(stack);
+        return box;
+    }
+
+    static TableLayoutPanel Row(Control fill, Control fixedWidth)
+    {
+        var row = new TableLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, ColumnCount = 2, Margin = new Padding(0) };
+        row.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        row.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        row.Controls.Add(fill);
+        row.Controls.Add(fixedWidth);
+        return row;
+    }
+
+    static FlowLayoutPanel Flow(params Control[] controls)
+    {
+        var flow = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, WrapContents = true, Margin = new Padding(0, 4, 0, 0) };
+        foreach (var control in controls)
+        {
+            if (control is Label)
+            {
+                control.Margin = new Padding(3, 8, 12, 3);
+            }
+            flow.Controls.Add(control);
+        }
+        return flow;
+    }
+
+    static LinkLabel Link(string text, string url)
+    {
+        var link = new LinkLabel { Text = text, AutoSize = true, LinkColor = Maroon };
+        link.LinkClicked += (_, _) => Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
+        return link;
+    }
+
+    // ---------- 1. Key ----------
+
+    void SaveKey()
+    {
+        var key = _keyBox.Text.Trim();
+        if (!key.StartsWith("pc_", StringComparison.Ordinal) || key.Length < 20)
+        {
+            Status(_keyStatus, "That doesn't look like a key: it starts with pc_. Copy it from the DPS page.", Bad);
+            return;
+        }
+        _settings.Key = key;
+        _settings.Save();
+        _uploader?.Dispose();
+        _uploader = null;
+        ShowKey();
+        Report("Key saved.");
+    }
+
+    void ShowKey()
+    {
+        if (string.IsNullOrWhiteSpace(_settings.Key))
+        {
+            Status(_keyStatus, "No key yet.", Bad);
+        }
+        else
+        {
+            Status(_keyStatus, $"✔ Saved ({_settings.Key[..Math.Min(7, _settings.Key.Length)]}…)", Good);
+        }
+    }
+
+    // ---------- 2. Folder ----------
+
+    /// <summary>The folder or file the box names now: a folder, its own folder for a log file.</summary>
+    string StartFolder()
+    {
+        var path = _folderBox.Text.Trim();
+        return File.Exists(path) ? Path.GetDirectoryName(path)! : Directory.Exists(path) ? path : "";
+    }
+
+    void BrowseFolder()
+    {
+        using var dialog = new FolderBrowserDialog { Description = "Your EverQuest folder (every character's log in it is sent)", UseDescriptionForTitle = true };
+        if (StartFolder().Length > 0)
+        {
+            dialog.InitialDirectory = StartFolder();
+        }
+        if (dialog.ShowDialog(this) == DialogResult.OK)
+        {
+            _folderBox.Text = dialog.SelectedPath;
+            FolderChanged();
+        }
+    }
+
+    void BrowseFile()
+    {
+        using var dialog = new OpenFileDialog
+        {
+            Title = "Your log file (only this one is sent)",
+            Filter = "EverQuest logs (eqlog_*.txt)|eqlog_*.txt|All text files (*.txt)|*.txt",
+            CheckFileExists = true
+        };
+        if (StartFolder().Length > 0)
+        {
+            dialog.InitialDirectory = StartFolder();
+        }
+        if (dialog.ShowDialog(this) == DialogResult.OK)
+        {
+            _folderBox.Text = dialog.FileName;
+            FolderChanged();
+        }
+    }
+
+    void FolderChanged()
+    {
+        var path = _folderBox.Text.Trim();
+        if (path.Length == 0 || (!Directory.Exists(path) && !File.Exists(path)))
+        {
+            Status(_logStatus, path.Length == 0 ? "Choose your EverQuest folder, or one log file." : "Can't find that folder or file.", Bad);
+            return;
+        }
+
+        List<LogFile> logs;
+        try
+        {
+            logs = LogFile.AllAt(path);
+        }
+        catch (UserError ex)
+        {
+            Status(_logStatus, ex.Message, Bad);
+            return;
+        }
+        if (_settings.EverQuestFolder != path)
+        {
+            _settings.EverQuestFolder = path;
+            _settings.Save();
+        }
+
+        if (logs.Count == 0)
+        {
+            Status(_logStatus, "No logs here yet. In game, type /log on (and leave it on). Or pick your log file.", Bad);
+            return;
+        }
+        if (File.Exists(path))
+        {
+            Status(_logStatus, $"✔ Only {logs[0].Character}'s log (written {Ago(logs[0].LastWrittenUtc)}).", Good);
+            return;
+        }
+        var names = string.Join(", ", logs.Take(6).Select(l => $"{l.Character} ({Ago(l.LastWrittenUtc)})"));
+        Status(_logStatus, $"✔ Every log here: {names}{(logs.Count > 6 ? $" and {logs.Count - 6} more" : "")}. To send only one, pick it with Log file….", Good);
+    }
+
+    /// <summary>
+    /// The EverQuest folder: this exe's own folder if it's in one, otherwise a usual place, or null. A folder with
+    /// logs in it wins over one that only has the game (an old install, say).
+    /// </summary>
+    static string? FindEverQuest()
+    {
+        static bool HasLogs(string folder) => Directory.Exists(folder) && LogFile.AllIn(folder).Count > 0;
+        static bool HasGame(string folder) => File.Exists(Path.Combine(folder, "eqgame.exe"));
+
+        var candidates = new List<string> { AppContext.BaseDirectory.TrimEnd('\\') };
+        foreach (var root in new[] { @"C:\", @"D:\" })
+        {
+            foreach (var name in new[] { "EverQuest", "EQ", "TAKP", "Quarm", "Project Quarm", "ProjectQuarm" })
+            {
+                candidates.Add(Path.Combine(root, name));
+            }
+            var games = Path.Combine(root, "Games");
+            if (Directory.Exists(games))
+            {
+                // Up to three folders down, e.g. C:\Games\EverQuest Titanium\TAKP PC V2.2\TAKPv22
+                candidates.AddRange(SafeFolders(games).SelectMany(a => SafeFolders(a).Prepend(a)).SelectMany(b => SafeFolders(b).Prepend(b)));
+            }
+        }
+        return candidates.Where(HasLogs).OrderByDescending(f => LogFile.AllIn(f)[0].LastWrittenUtc).FirstOrDefault()
+            ?? candidates.FirstOrDefault(HasGame);
+    }
+
+    static IEnumerable<string> SafeFolders(string folder)
+    {
+        try
+        {
+            return Directory.GetDirectories(folder);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return [];
+        }
+    }
+
+    // ---------- 3. Send ----------
+
+    /// <summary>The uploader for the saved key, or null (and a message) if there's no key.</summary>
+    Uploader? GetUploader()
+    {
+        if (string.IsNullOrWhiteSpace(_settings.Key))
+        {
+            Status(_keyStatus, "Save your key first (step 1).", Bad);
+            _keyBox.Focus();
+            return null;
+        }
+        return _uploader ??= new Uploader(_settings);
+    }
+
+    /// <summary>The folder or log file, if it has logs; otherwise null and a message.</summary>
+    string? Folder()
+    {
+        FolderChanged();
+        var path = _folderBox.Text.Trim();
+        try
+        {
+            if ((Directory.Exists(path) || File.Exists(path)) && LogFile.AllAt(path).Count > 0)
+            {
+                return path;
+            }
+        }
+        catch (UserError)
+        {
+            // FolderChanged has said what's wrong.
+        }
+        _folderBox.Focus();
+        return null;
+    }
+
+    async Task StartOrStop()
+    {
+        if (_watching != null)
+        {
+            _stop?.Cancel();
+            _start.Enabled = false;
+            _start.Text = "Stopping…";
+            return;
+        }
+
+        var uploader = GetUploader();
+        var folder = Folder();
+        if (uploader == null || folder == null)
+        {
+            return;
+        }
+
+        _stop = new CancellationTokenSource();
+        _watcher = new LogWatcher(folder, uploader, TimeSpan.FromSeconds(30), message => BeginInvoke(() => Report(message)));
+        _start.Text = "■  Stop sending";
+        _backfill.Enabled = _preview.Enabled = _browse.Enabled = _browseFile.Enabled = _saveKey.Enabled = false;
+        Report("Started. New combat is sent every 30 seconds while you play.");
+        _tick.Start();
+
+        var stop = _stop.Token;
+        var watcher = _watcher;
+        _watching = Task.Run(() => watcher.RunAsync(stop));
+        try
+        {
+            await _watching;
+            Report($"Stopped. {watcher.EventsSent:N0} events sent.");
+        }
+        catch (UserError ex)
+        {
+            Report(ex.Message);
+            MessageBox.Show(this, ex.Message, "Parchies Combat", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
+        finally
+        {
+            _tick.Stop();
+            _watching = null;
+            _start.Enabled = true;
+            _start.Text = "▶  Start sending";
+            _backfill.Enabled = _preview.Enabled = _browse.Enabled = _browseFile.Enabled = _saveKey.Enabled = true;
+            ShowSending();
+            if (_closeWhenStopped)
+            {
+                Close();
+            }
+        }
+    }
+
+    void ShowSending()
+    {
+        if (_watching == null || _watcher == null)
+        {
+            Status(_sendStatus, "Not sending. Press Start before the raid.", SystemColors.ControlText);
+            return;
+        }
+        var last = _watcher.LastSentUtc is { } t ? $", last at {t.ToLocalTime():HH:mm:ss}" : "";
+        var who = _watcher.Characters.Count > 0 ? $" from {string.Join(", ", _watcher.Characters)}" : "";
+        Status(_sendStatus, $"● Sending: {_watcher.EventsSent:N0} events sent{who}{last}.", Good);
+    }
+
+    async Task SendPastRaids()
+    {
+        var found = await FindPastRaids();
+        if (found == null)
+        {
+            return;
+        }
+        if (found.Count == 0)
+        {
+            MessageBox.Show(this, "Your logs have no combat from the raid nights Parchies knows of.", "Send past raid nights");
+            return;
+        }
+
+        var events = found.Sum(n => n.Events.Count);
+        var nights = found.Select(n => n.Night.Date).Distinct().Count();
+        var characters = string.Join(", ", found.Select(n => n.Log.Character).Distinct());
+        var answer = MessageBox.Show(this,
+            $"Found {events:N0} combat events from {nights} raid nights in {characters}'s log(s).\n\n" +
+            "Only combat inside those raid nights is sent; nothing else from your logs. Sending a night again " +
+            "replaces it, so this is safe to repeat.\n\nSend them now?",
+            "Send past raid nights", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
+        if (answer != DialogResult.Yes)
+        {
+            return;
+        }
+
+        await Busy(async () =>
+        {
+            var uploader = GetUploader()!;
+            var sent = await Task.Run(() => Backfill.SendAsync(found, uploader, message => BeginInvoke(() => Report(message))));
+            Report($"Past raids done: {sent:N0} events sent.");
+        });
+    }
+
+    /// <summary>The combat in the folder's logs on Parchies' raid nights, or null if it couldn't be found.</summary>
+    async Task<List<NightCombat>?> FindPastRaids()
+    {
+        var uploader = GetUploader();
+        var folder = Folder();
+        if (uploader == null || folder == null)
+        {
+            return null;
+        }
+
+        List<NightCombat>? found = null;
+        await Busy(async () =>
+        {
+            Report("Asking Parchies for its raid nights…");
+            var nights = await uploader.RaidNightsAsync();
+            Report($"Parchies knows {nights.Count:N0} raid nights. Reading your logs (big logs take a little while)…");
+            found = await Task.Run(() => LogFile.AllAt(folder).SelectMany(log => Backfill.Find(log, nights)).ToList());
+        });
+        return found;
+    }
+
+    async Task Preview()
+    {
+        var found = await FindPastRaids();
+        if (found == null)
+        {
+            return;
+        }
+
+        // The last four hours of the most recent log, too: what Start would have been sending.
+        var log = LogFile.AllAt(_folderBox.Text.Trim()).FirstOrDefault();
+        var groups = new List<PreviewForm.Group>();
+        if (log != null)
+        {
+            var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds() + 1;
+            var recent = await Task.Run(() => log.Read(now - 4 * 3600, now));
+            groups.Add(new PreviewForm.Group($"The last 4 hours ({log.Character})", log, now - 4 * 3600, now, recent.Events));
+        }
+        groups.AddRange(found.OrderByDescending(n => n.Night.From)
+            .Select(n => new PreviewForm.Group($"{n.Night.Date}  {n.Log.Character}  ({n.Night.Name})", n.Log, n.Night.From, n.Night.To, n.Events)));
+
+        using var preview = new PreviewForm(groups);
+        preview.ShowDialog(this);
+    }
+
+    async Task Busy(Func<Task> work)
+    {
+        if (_busy)
+        {
+            return;
+        }
+        _busy = true;
+        UseWaitCursor = true;
+        _start.Enabled = _backfill.Enabled = _preview.Enabled = false;
+        try
+        {
+            await work();
+        }
+        catch (UserError ex)
+        {
+            Report(ex.Message);
+            MessageBox.Show(this, ex.Message, "Parchies Combat", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
+        finally
+        {
+            _busy = false;
+            UseWaitCursor = false;
+            _start.Enabled = _backfill.Enabled = _preview.Enabled = true;
+        }
+    }
+
+    // ---------- Odds and ends ----------
+
+    void OnClosing(object? sender, FormClosingEventArgs e)
+    {
+        if (_watching != null)
+        {
+            // Send what's left before closing.
+            e.Cancel = true;
+            _closeWhenStopped = true;
+            _stop?.Cancel();
+            _start.Enabled = false;
+            _start.Text = "Stopping…";
+            Report("Sending what's left, then closing…");
+        }
+    }
+
+    void Report(string message)
+    {
+        _activity.AppendText($"{DateTime.Now:HH:mm:ss}  {message}{Environment.NewLine}");
+    }
+
+    static void Status(Label label, string text, Color colour)
+    {
+        label.Text = text;
+        label.ForeColor = colour;
+    }
+
+    static string Ago(DateTime utc)
+    {
+        var span = DateTime.UtcNow - utc;
+        return span.TotalMinutes < 2 ? "just now"
+            : span.TotalHours < 2 ? $"{span.TotalMinutes:0} minutes ago"
+            : span.TotalDays < 2 ? $"{span.TotalHours:0} hours ago"
+            : $"{span.TotalDays:0} days ago";
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+        {
+            _tick.Dispose();
+            _stop?.Dispose();
+            _uploader?.Dispose();
+        }
+        base.Dispose(disposing);
+    }
+}

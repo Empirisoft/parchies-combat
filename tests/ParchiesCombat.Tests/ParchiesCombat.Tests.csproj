@@ -19,7 +19,7 @@
   </ItemGroup>
 
   <ItemGroup>
-    <ProjectReference Include="..\..\src\ParchiesCombat\ParchiesCombat.csproj" />
+    <ProjectReference Include="..\..\src\ParchiesCombat.Core\ParchiesCombat.Core.csproj" />
   </ItemGroup>
 
 </Project>

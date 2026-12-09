@@ -1,6 +1,7 @@
 using System.IO.Compression;
 using System.Net;
 using System.Net.Http.Headers;
+using System.Net.Http.Json;
 using System.Text.Json;
 
 namespace ParchiesCombat;
@@ -84,7 +85,25 @@ public sealed class Uploader : IDisposable
             {
                 message += " Check your key on the DPS page and run setup again.";
             }
-            throw new UserError(message);
+            throw new UserError(message, (int)response.StatusCode);
+        }
+    }
+
+    /// <summary>Every raid night the site knows of, oldest first (no key needed, but it's sent anyway).</summary>
+    public async Task<List<RaidNight>> RaidNightsAsync(CancellationToken cancel = default)
+    {
+        try
+        {
+            var nights = await _http.GetFromJsonAsync<List<RaidNight>>("api/combat/raid-nights", cancel) ?? [];
+            return nights.Where(n => n.To > n.From).OrderBy(n => n.From).ToList();
+        }
+        catch (HttpRequestException ex)
+        {
+            throw new UserError($"Couldn't get the raid nights from {_http.BaseAddress}: {ex.Message}");
+        }
+        catch (JsonException)
+        {
+            throw new UserError($"{_http.BaseAddress} didn't send a list of raid nights.");
         }
     }
 

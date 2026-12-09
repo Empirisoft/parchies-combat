@@ -6,8 +6,14 @@ namespace ParchiesCombat;
 /// <summary>An EverQuest log file: eqlog_Name_server.txt.</summary>
 public sealed partial class LogFile
 {
-    [GeneratedRegex(@"^eqlog_(?<name>[A-Za-z`]+)_(?<server>[^\\/]+)\.txt$", RegexOptions.IgnoreCase)]
+    // A live log: eqlog_Name_server.txt, the server a word or two joined by a dot ("pq.proj"). Copies and backups
+    // ("eqlog_Name_pq.proj - Copy.txt", "eqlog_Name_pq.proj.old.txt") don't match, so a folder's copies are left alone.
+    [GeneratedRegex(@"^eqlog_(?<name>[A-Za-z`]+)_(?<server>[A-Za-z0-9]+(?:\.[A-Za-z0-9]+)?)\.txt$", RegexOptions.IgnoreCase)]
     private static partial Regex FileName();
+
+    // A log file someone picked themselves may be a renamed copy ("eqlog_Name_pq.proj-big.txt"): the name is enough.
+    [GeneratedRegex(@"^eqlog_(?<name>[A-Za-z`]+)_(?<server>[^\\/]*?)\.txt$", RegexOptions.IgnoreCase)]
+    private static partial Regex ChosenFileName();
 
     public string Path { get; }
 
@@ -32,11 +38,9 @@ public sealed partial class LogFile
     {
         if (Directory.Exists(path))
         {
-            var folder = Directory.Exists(System.IO.Path.Combine(path, "Logs")) ? System.IO.Path.Combine(path, "Logs") : path;
-            var logs = new DirectoryInfo(folder).GetFiles("eqlog_*.txt")
-                .Select(f => (File: f, Log: TryOpen(f.FullName)))
-                .Where(x => x.Log != null && (character == null || string.Equals(x.Log.Character, character, StringComparison.OrdinalIgnoreCase)))
-                .OrderByDescending(x => x.File.LastWriteTimeUtc)
+            var folder = path;
+            var logs = AllIn(path)
+                .Where(l => character == null || string.Equals(l.Character, character, StringComparison.OrdinalIgnoreCase))
                 .ToList();
             if (logs.Count == 0)
             {
@@ -44,19 +48,44 @@ public sealed partial class LogFile
                     ? $"There are no EverQuest logs (eqlog_Name_server.txt) in {folder}. Turn logging on in game with /log on."
                     : $"There is no log for {character} in {folder}.");
             }
-            return logs[0].Log!;
+            return logs[0];
         }
 
         if (!File.Exists(path))
         {
             throw new UserError($"Can't find {path}.");
         }
-        return TryOpen(path) ?? throw new UserError($"{System.IO.Path.GetFileName(path)} isn't named like an EverQuest log (eqlog_Name_server.txt).");
+        return TryOpen(path, chosen: true) ?? throw new UserError($"{System.IO.Path.GetFileName(path)} isn't named like an EverQuest log (eqlog_Name_server.txt).");
     }
 
-    static LogFile? TryOpen(string path)
+    /// <summary>
+    /// Every live EverQuest log in the folder and its Logs folder (the game writes to either, depending on the
+    /// client), most recently written first. Copies and backups of logs are left out.
+    /// </summary>
+    public static List<LogFile> AllIn(string everQuestFolder)
     {
-        var m = FileName().Match(System.IO.Path.GetFileName(path));
+        if (!Directory.Exists(everQuestFolder))
+        {
+            return [];
+        }
+        return new[] { everQuestFolder, System.IO.Path.Combine(everQuestFolder, "Logs") }
+            .Where(Directory.Exists)
+            .SelectMany(f => new DirectoryInfo(f).GetFiles("eqlog_*.txt"))
+            .OrderByDescending(f => f.LastWriteTimeUtc)
+            .Select(f => TryOpen(f.FullName))
+            .OfType<LogFile>()
+            .ToList();
+    }
+
+    /// <summary>The logs at a path: just that one for a log file, every live log for a folder.</summary>
+    public static List<LogFile> AllAt(string path) => File.Exists(path) ? [Find(path)] : AllIn(path);
+
+    /// <summary>When EverQuest last wrote to this log.</summary>
+    public DateTime LastWrittenUtc => File.GetLastWriteTimeUtc(Path);
+
+    static LogFile? TryOpen(string path, bool chosen = false)
+    {
+        var m = (chosen ? ChosenFileName() : FileName()).Match(System.IO.Path.GetFileName(path));
         return m.Success ? new LogFile(System.IO.Path.GetFullPath(path), Capitalised(m.Groups["name"].Value), m.Groups["server"].Value) : null;
     }
 
@@ -104,4 +133,8 @@ public sealed partial class LogFile
 public sealed record ReadResult(List<CombatEvent> Events, long LinesInSpan, long? LastTime);
 
 /// <summary>A problem to tell the person about in plain words, without a stack trace.</summary>
-public sealed class UserError(string message) : Exception(message);
+/// <param name="statusCode">The site's HTTP status, when the problem is the site's answer to an upload.</param>
+public sealed class UserError(string message, int? statusCode = null) : Exception(message)
+{
+    public int? StatusCode { get; } = statusCode;
+}
