@@ -93,7 +93,8 @@ static void Help()
         {Uploader.ClientName}: share the combat lines of your EverQuest log with Parchies.
 
         Only combat is ever read or sent: hits, non-melee damage, your DoTs, deaths, your own spell casts,
-        zone changes and pets naming their owner. Chat never is. Use preview to see exactly what would be sent.
+        zone changes and pets naming their owner; and, from Zeal while watching, who is in your raid (names,
+        levels, classes). Chat never is. Use preview to see exactly what would be sent.
 
           parchies-combat setup <key> [--server <address>] [--not-before <yyyy-MM-dd>] [--share-zone on|off]
               Saves your upload key (from the DPS page on Parchies) in {Settings.FilePath}.

@@ -104,6 +104,27 @@ line, both Unix seconds UTC. `logger` must be one of the key owner's characters,
 Success is `200`. Failure is as for uploads (401, 403, 400). A site that answers 404 doesn't take locations; the
 client stops sending them until it's restarted.
 
+## Raid state
+
+```
+POST /api/combat/raid-state
+Authorization: Bearer <upload key>
+X-Parchies-Client: parchies-combat/0.8.0
+Content-Type: application/json
+```
+
+```json
+{ "client": "parchies-combat/0.8.0", "logger": "Hogfather",
+  "members": [ { "name": "Hogfather", "level": 65, "class": "Cleric" }, { "name": "Bob", "level": 60, "class": "Rogue" } ] }
+```
+
+The raid the sender is in, from Zeal's pipe, sent while sending live: once it has changed and held still for a few
+seconds, and every 60 seconds otherwise. The site keeps tonight's roster by it and takes a raid tick on the hour
+and half hour. `logger` must be one of the key owner's characters and must be in `members` (1 to 72 of them).
+
+Success is `200 { "recording": true, "message": "..." }`; `recording` is false when no raid is on or the list is
+too small to count. Failure is as for uploads (401, 403, 400). A site that answers 404 doesn't take raid lists.
+
 ## Events
 
 | `k` | Fields | From the log line |

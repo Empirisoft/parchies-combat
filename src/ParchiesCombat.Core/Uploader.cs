@@ -176,6 +176,51 @@ public sealed class Uploader : IDisposable
         }
     }
 
+    public sealed record RaidState(string Client, string Logger, List<RaidMember> Members);
+
+    public sealed record RaidAnswer(bool Recording, string Message);
+
+    /// <summary>The raid the character is in, from Zeal: names, levels and classes. Sent while sending live.</summary>
+    public async Task<RaidAnswer> SendRaidAsync(string logger, List<RaidMember> members, CancellationToken cancel = default)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, "api/combat/raid-state");
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _key);
+        request.Headers.Add("X-Parchies-Client", ClientName);
+        request.Content = JsonContent.Create(new RaidState(ClientName, logger, members), options: new JsonSerializerOptions(JsonSerializerDefaults.Web));
+
+        HttpResponseMessage response;
+        try
+        {
+            response = await _http.SendAsync(request, cancel);
+        }
+        catch (HttpRequestException ex)
+        {
+            throw new UserError($"Couldn't reach {_http.BaseAddress}: {ex.Message}");
+        }
+        catch (TaskCanceledException) when (!cancel.IsCancellationRequested)
+        {
+            throw new UserError($"{_http.BaseAddress} took too long to answer.");
+        }
+        using (response)
+        {
+            var text = await response.Content.ReadAsStringAsync(cancel);
+            RaidAnswer? answer = null;
+            try
+            {
+                answer = JsonSerializer.Deserialize<RaidAnswer>(text, new JsonSerializerOptions(JsonSerializerDefaults.Web));
+            }
+            catch (JsonException)
+            {
+                // Not JSON: the status code says enough.
+            }
+            if (response.IsSuccessStatusCode && answer?.Message != null)
+            {
+                return answer;
+            }
+            throw new UserError(answer?.Message ?? $"The site answered {(int)response.StatusCode} {response.ReasonPhrase}.", (int)response.StatusCode);
+        }
+    }
+
     /// <summary>Every raid night the site knows of, oldest first (no key needed, but it's sent anyway).</summary>
     public async Task<List<RaidNight>> RaidNightsAsync(CancellationToken cancel = default)
     {

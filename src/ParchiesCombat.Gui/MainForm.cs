@@ -1,9 +1,10 @@
 using System.Diagnostics;
+using Microsoft.Win32;
 
 namespace ParchiesCombat.Gui;
 
 /// <summary>
-/// The whole app: save your key, pick your EverQuest folder, press Start. Past raid nights can be sent too, and
+/// The whole app: save your key, pick your EverQuest folder, and it sends (from then on, as soon as it opens). Past raid nights can be sent too, and
 /// Preview shows, in plain words, exactly what would be sent.
 /// </summary>
 public sealed class MainForm : Form
@@ -31,6 +32,7 @@ public sealed class MainForm : Form
 
     readonly Button _start = new() { Text = "▶  Start sending", Height = 44, Width = 220, Font = new Font("Segoe UI", 12f, FontStyle.Bold) };
     readonly CheckBox _shareZone = new() { Text = "Share my zone with the guild", AutoSize = true, Margin = new Padding(0, 6, 4, 0) };
+    readonly CheckBox _withWindows = new() { Text = "Start with Windows", AutoSize = true, Margin = new Padding(0, 6, 4, 0) };
     readonly Label _sendStatus = new() { AutoSize = true, MaximumSize = new Size(560, 0) };
     readonly Button _backfill = new() { Text = "Send past raid nights…", AutoSize = true };
     readonly Button _preview = new() { Text = "Preview what would be sent…", AutoSize = true };
@@ -50,7 +52,7 @@ public sealed class MainForm : Form
     bool _busy;
     bool _closeWhenStopped;
 
-    public MainForm(bool justUpdated = false)
+    public MainForm(bool justUpdated = false, bool minimized = false)
     {
         _settings = Settings.Load();
 
@@ -58,6 +60,10 @@ public sealed class MainForm : Form
         Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
         ClientSize = new Size(640, 700);
         MinimumSize = new Size(560, 600);
+        if (minimized)
+        {
+            WindowState = FormWindowState.Minimized;
+        }
         StartPosition = FormStartPosition.CenterScreen;
 
         Controls.Add(BuildLayout());
@@ -98,20 +104,95 @@ public sealed class MainForm : Form
         }
         _notBefore.Enabled = _notBeforeOn.Checked;
         _shareZone.Checked = _settings.ShareZone;
+        _withWindows.Checked = StartsWithWindows();
+        if (_withWindows.Checked)
+        {
+            SetStartWithWindows(true); // the app may have been moved since
+        }
+        _withWindows.CheckedChanged += (_, _) => SetStartWithWindows(_withWindows.Checked);
         _loadingNotBefore = false;
         ShowKey();
         FolderChanged();
         ShowSending();
-        Report($"{Uploader.ClientName} ready. Combat only: chat is never read or sent.");
+        Report($"{Uploader.ClientName} ready. Combat, your zone and your raid list only: chat is never kept or sent.");
         if (justUpdated && Updater.ExePath is { } exe)
         {
             Report($"Updated to {Updater.Current}. The version before is kept beside it as {Path.GetFileName(Updater.PreviousPath(exe))}.");
         }
 
         // Checks for an update when it opens, then every few hours while it's open.
-        Shown += async (_, _) => await CheckForUpdate();
+        // Then, set up already, it starts sending by itself.
+        Shown += async (_, _) =>
+        {
+            await CheckForUpdate();
+            await StartIfReady();
+        };
         _updateTimer.Tick += async (_, _) => await CheckForUpdate();
         _updateTimer.Start();
+    }
+
+    /// <summary>With a key and logs, sending starts without being asked: nobody has to remember before a raid.</summary>
+    async Task StartIfReady()
+    {
+        if (_watching != null || _busy || string.IsNullOrWhiteSpace(_settings.Key))
+        {
+            return;
+        }
+        var path = _folderBox.Text.Trim();
+        try
+        {
+            if (!(Directory.Exists(path) || File.Exists(path)) || LogFile.AllAt(path).Count == 0)
+            {
+                return;
+            }
+        }
+        catch (UserError)
+        {
+            return; // the folder's status line already says what's wrong
+        }
+        await StartOrStop();
+    }
+
+    // ---------- Start with Windows ----------
+
+    const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
+    const string RunName = "ParchiesCombat";
+
+    static bool StartsWithWindows()
+    {
+        using var key = Registry.CurrentUser.OpenSubKey(RunKey);
+        return key?.GetValue(RunName) != null;
+    }
+
+    void SetStartWithWindows(bool on)
+    {
+        try
+        {
+            using var key = Registry.CurrentUser.CreateSubKey(RunKey);
+            if (on)
+            {
+                key.SetValue(RunName, $"\"{Application.ExecutablePath}\" --minimized");
+            }
+            else
+            {
+                key.DeleteValue(RunName, throwOnMissingValue: false);
+            }
+        }
+        catch (Exception ex) when (ex is UnauthorizedAccessException or System.Security.SecurityException or IOException)
+        {
+            Report($"Couldn't change what starts with Windows: {ex.Message}");
+        }
+    }
+
+    /// <summary>Tall enough for every section and a readable activity list, whatever the screen's scaling.</summary>
+    protected override void OnLoad(EventArgs e)
+    {
+        base.OnLoad(e);
+        var scale = DeviceDpi / 96f;
+        var screen = Screen.FromControl(this).WorkingArea;
+        var height = Math.Min((int)(820 * scale), screen.Height - (Height - ClientSize.Height));
+        ClientSize = new Size(Math.Min((int)(640 * scale), screen.Width), height);
+        Location = new Point(screen.Left + (screen.Width - Width) / 2, screen.Top + (screen.Height - Height) / 2);
     }
 
     // ---------- Updates ----------
@@ -128,7 +209,9 @@ public sealed class MainForm : Form
 
     async Task CheckForUpdate()
     {
-        var release = await Updater.CheckAsync(_settings.Server);
+        // Not kept waiting long: at launch, sending starts after this.
+        using var quick = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var release = await Updater.CheckAsync(_settings.Server, quick.Token);
         if (release == null || !Updater.ShouldMoveTo(release, Updater.Current))
         {
             return;
@@ -203,7 +286,7 @@ public sealed class MainForm : Form
         var header = new Panel { Dock = DockStyle.Fill, BackColor = Maroon, Height = 74, Margin = new Padding(0) };
         header.Controls.Add(new Label
         {
-            Text = "Shares your EverQuest combat, and the zone you're in, with Parchies. Never your chat.",
+            Text = "Shares your combat, zone and raid list with Parchies. Never your chat.",
             ForeColor = Color.White, AutoSize = true, Location = new Point(14, 46)
         });
         header.Controls.Add(new Label
@@ -232,7 +315,10 @@ public sealed class MainForm : Form
         var shareZone = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, WrapContents = true, Margin = new Padding(0, 2, 0, 0) };
         shareZone.Controls.Add(_shareZone);
         shareZone.Controls.Add(new Label { Text = "(while sending, so raid tools can follow you as you zone)", AutoSize = true, ForeColor = SystemColors.GrayText, Margin = new Padding(6, 6, 0, 0) });
-        root.Controls.Add(Group("3.  Send your combat", Flow(_start, _sendStatus), shareZone, buttons));
+        var withWindows = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, WrapContents = true, Margin = new Padding(0, 2, 0, 0) };
+        withWindows.Controls.Add(_withWindows);
+        withWindows.Controls.Add(new Label { Text = "(minimised; sending starts whenever the app opens)", AutoSize = true, ForeColor = SystemColors.GrayText, Margin = new Padding(6, 6, 0, 0) });
+        root.Controls.Add(Group("3.  Send your combat", Flow(_start, _sendStatus), shareZone, withWindows, buttons));
 
         // Activity
         var activity = new GroupBox { Text = "What it's doing", Dock = DockStyle.Fill, Padding = new Padding(8) };
@@ -584,7 +670,7 @@ public sealed class MainForm : Form
     {
         if (_watching == null || _watcher == null)
         {
-            Status(_sendStatus, "Not sending. Press Start before the raid.", SystemColors.ControlText);
+            Status(_sendStatus, "Not sending. Press Start sending.", SystemColors.ControlText);
             return;
         }
         var last = _watcher.LastSentUtc is { } t ? $", last at {t.ToLocalTime():HH:mm:ss}" : "";

@@ -29,7 +29,10 @@ logged-in guild members, and stops showing it a few minutes after you stop. Don'
 **Share my zone with the guild** (command line: `parchies-combat setup --share-zone off`). Then no zone is ever
 sent, live or in uploads.
 
-It **never** reads or sends chat: tells, says, guild, group, raid, shouts, channels. Every chat line has a quote mark
+With Zeal, while it's sending live, it also tells Parchies **who is in your raid** (names, levels, classes): see
+[The raid list](#the-raid-list-with-zeal).
+
+It **never** reads or sends chat from your log: tells, says, guild, group, raid, shouts, channels. Every chat line has a quote mark
 in it, and any line with a quote mark is dropped before anything else is checked. The two exceptions are a pet's
 "My leader is ..." and "You have entered (zone).", each matched whole. It sends **parsed facts**, never your log lines. The tests in
 `tests/` check that chat lines are left out.
@@ -56,12 +59,20 @@ Don't take our word for it:
 4. Paste your key and press **Save key**.
 5. Check **Your logs**: the app finds your EverQuest folder and lists its logs. Use **Folder…** to pick another
    folder, or **Log file…** to send just one log. No logs? Type `/log on` in game and leave it on.
-6. Press **Start sending** before the raid. New combat is sent every 30 seconds while you play.
+6. Press **Start sending**. New combat is sent every 30 seconds while you play. From then on the app starts
+   sending by itself whenever it opens; tick **Start with Windows** and you never have to think about it.
 7. Once, press **Send past raid nights…** to send your old raids (see below). **Preview what would be sent…** shows
    every event first, in plain words, and can save the exact upload.
 
 Logs are only accepted from **your own characters** (your claimed main and its alts on Parchies). Sending the same
 time span again replaces what you sent before, so nothing is ever counted twice.
+
+### The raid list (with Zeal)
+
+If you play with [Zeal](https://github.com/CoastalRedwood/Zeal), the app also sends who is in your raid (names,
+levels and classes) while you're in one. Parchies keeps tonight's roster by it and takes a raid tick every half
+hour, so nobody has to push raid dumps by hand. Zeal's feed also carries chat: the app reads only the raid list
+out of it and drops everything else unread.
 
 ### Past raid nights
 

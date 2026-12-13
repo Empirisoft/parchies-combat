@@ -8,6 +8,7 @@ namespace ParchiesCombat;
 /// that character's. Only what is written after it starts is sent; send earlier combat with an upload.
 /// Unless "share my zone" is off, it also tells the site which zone each character you're playing is in: as you
 /// zone, and every minute or so while their log is being written to (see <see cref="PlayingFor"/>).
+/// With Zeal, the raid you're in is sent too (see <see cref="RaidSharer"/>).
 /// </summary>
 public sealed class LogWatcher(string path, Uploader uploader, TimeSpan every, Action<string> report)
 {
@@ -73,6 +74,7 @@ public sealed class LogWatcher(string path, Uploader uploader, TimeSpan every, A
     public async Task RunAsync(CancellationToken stop)
     {
         var nextSend = DateTime.UtcNow + every;
+        using var raids = new RaidSharer(uploader, report);
         while (true)
         {
             var stopping = stop.IsCancellationRequested;
@@ -82,6 +84,10 @@ public sealed class LogWatcher(string path, Uploader uploader, TimeSpan every, A
                 Read(tail);
             }
             await ShareZonesAsync();
+            if (!stopping)
+            {
+                await raids.PollAsync();
+            }
 
             if (DateTime.UtcNow >= nextSend || stopping)
             {

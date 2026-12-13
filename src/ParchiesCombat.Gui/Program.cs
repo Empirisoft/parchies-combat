@@ -6,6 +6,6 @@ static class Program
     static void Main(string[] args)
     {
         ApplicationConfiguration.Initialize();
-        Application.Run(new MainForm(justUpdated: args.Contains("--updated")));
+        Application.Run(new MainForm(justUpdated: args.Contains("--updated"), minimized: args.Contains("--minimized")));
     }
 }
