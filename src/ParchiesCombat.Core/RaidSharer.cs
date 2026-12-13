@@ -3,7 +3,7 @@ using System.Diagnostics;
 namespace ParchiesCombat;
 
 /// <summary>
-/// Sends the raid you're in to Parchies, from Zeal: when someone joins or leaves, and every minute while you're in
+/// Sends the raid you're in to Parchies, from Zeal: when someone joins, leaves or changes group, and every minute while you're in
 /// it. The site keeps tonight's roster by it and takes the raid ticks. Without Zeal, or outside a raid, nothing is
 /// sent.
 /// </summary>
@@ -66,7 +66,7 @@ public sealed class RaidSharer(Uploader uploader, Action<string> report, Func<IE
             {
                 continue;
             }
-            var list = raid.Character + ":" + string.Join(",", raid.Members.Select(m => m.Name).Order(StringComparer.OrdinalIgnoreCase));
+            var list = raid.Character + ":" + string.Join(",", raid.Members.Select(m => $"{m.Name}/{m.Group}/{m.Rank}").Order(StringComparer.OrdinalIgnoreCase));
             if (list != game.Changed)
             {
                 (game.Changed, game.ChangedAt) = (list, now);

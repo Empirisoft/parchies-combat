@@ -8,7 +8,9 @@ namespace ParchiesCombat;
 public sealed record RaidMember(
     [property: System.Text.Json.Serialization.JsonPropertyName("name")] string Name,
     [property: System.Text.Json.Serialization.JsonPropertyName("level")] int Level,
-    [property: System.Text.Json.Serialization.JsonPropertyName("class")] string Class);
+    [property: System.Text.Json.Serialization.JsonPropertyName("class")] string Class,
+    [property: System.Text.Json.Serialization.JsonPropertyName("group")] int? Group = null,
+    [property: System.Text.Json.Serialization.JsonPropertyName("rank")] string? Rank = null);
 
 /// <summary>
 /// Reading Zeal's pipe (\\.\pipe\zeal_&lt;game's process id&gt;). Zeal writes JSON objects one after another, chat
@@ -93,7 +95,10 @@ public static class ZealPipe
                 if (!string.IsNullOrWhiteSpace(name) && !string.IsNullOrWhiteSpace(type) &&
                     int.TryParse(m.GetProperty("level").GetString(), out var level))
                 {
-                    members.Add(new RaidMember(name, level, type));
+                    // The raid window's group (0 ungrouped) and "Raid Leader" or "Group Leader".
+                    int? group = m.TryGetProperty("group", out var g) && int.TryParse(g.GetString(), out var number) ? number : null;
+                    var rank = m.TryGetProperty("rank", out var r) ? r.GetString() : null;
+                    members.Add(new RaidMember(name, level, type, group, string.IsNullOrEmpty(rank) ? null : rank));
                 }
             }
             return string.IsNullOrEmpty(character) || members.Count == 0 ? null : (character, members);

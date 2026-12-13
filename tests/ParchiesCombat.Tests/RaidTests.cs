@@ -38,7 +38,7 @@ public sealed class RaidTests
 
         Assert.Equal(2, found.Count);
         Assert.Equal("Aaa", found[0].Character);
-        Assert.Equal([new RaidMember("Aaa", 65, "Cleric"), new RaidMember("Bbb", 60, "Shadow Knight")], found[0].Members);
+        Assert.Equal([new RaidMember("Aaa", 65, "Cleric", 1, "Raid Leader"), new RaidMember("Bbb", 60, "Shadow Knight", 0)], found[0].Members);
     }
 
     [Fact]

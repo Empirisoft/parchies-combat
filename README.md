@@ -29,7 +29,7 @@ logged-in guild members, and stops showing it a few minutes after you stop. Don'
 **Share my zone with the guild** (command line: `parchies-combat setup --share-zone off`). Then no zone is ever
 sent, live or in uploads.
 
-With Zeal, while it's sending live, it also tells Parchies **who is in your raid** (names, levels, classes): see
+With Zeal, while it's sending live, it also tells Parchies **who is in your raid** (names, levels, classes, groups): see
 [The raid list](#the-raid-list-with-zeal).
 
 It **never** reads or sends chat from your log: tells, says, guild, group, raid, shouts, channels. Every chat line has a quote mark
@@ -70,7 +70,7 @@ time span again replaces what you sent before, so nothing is ever counted twice.
 ### The raid list (with Zeal)
 
 If you play with [Zeal](https://github.com/CoastalRedwood/Zeal), the app also sends who is in your raid (names,
-levels and classes) while you're in one. Parchies keeps tonight's roster by it and takes a raid tick every half
+levels, classes and raid groups) while you're in one. Parchies keeps tonight's roster by it and takes a raid tick every half
 hour, so nobody has to push raid dumps by hand. Zeal's feed also carries chat: the app reads only the raid list
 out of it and drops everything else unread.
 

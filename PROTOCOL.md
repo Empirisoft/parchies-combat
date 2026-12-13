@@ -109,14 +109,18 @@ client stops sending them until it's restarted.
 ```
 POST /api/combat/raid-state
 Authorization: Bearer <upload key>
-X-Parchies-Client: parchies-combat/0.8.0
+X-Parchies-Client: parchies-combat/0.9.0
 Content-Type: application/json
 ```
 
 ```json
-{ "client": "parchies-combat/0.8.0", "logger": "Hogfather",
-  "members": [ { "name": "Hogfather", "level": 65, "class": "Cleric" }, { "name": "Bob", "level": 60, "class": "Rogue" } ] }
+{ "client": "parchies-combat/0.9.0", "logger": "Hogfather",
+  "members": [ { "name": "Hogfather", "level": 65, "class": "Cleric", "group": 1, "rank": "Raid Leader" },
+               { "name": "Bob", "level": 60, "class": "Rogue", "group": 0 } ] }
 ```
+
+`group` is the raid window's group (1 to 12, 0 for ungrouped) and `rank` is "Raid Leader" or "Group Leader"; apps
+before 0.9.0 send neither.
 
 The raid the sender is in, from Zeal's pipe, sent while sending live: once it has changed and held still for a few
 seconds, and every 60 seconds otherwise. The site keeps tonight's roster by it and takes a raid tick on the hour
