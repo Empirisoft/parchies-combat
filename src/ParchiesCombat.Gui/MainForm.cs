@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using System.Diagnostics;
 using Microsoft.Win32;
 
@@ -45,6 +46,17 @@ public sealed class MainForm : Form
 
     readonly System.Windows.Forms.Timer _tick = new() { Interval = 1000 };
 
+    /// <summary>The warning card under the header, shown while EverQuest is running but not logging.</summary>
+    readonly Label _noLogging = new()
+    {
+        AutoSize = true, Dock = DockStyle.Fill, Visible = false, BackColor = Color.FromArgb(255, 193, 7), ForeColor = Color.Black,
+        Font = new Font("Segoe UI", 11f, FontStyle.Bold), Padding = new Padding(12, 10, 12, 10), Margin = new Padding(10, 10, 10, 0)
+    };
+    readonly System.Windows.Forms.Timer _loggingTimer = new() { Interval = 5000 };
+    readonly Dictionary<string, long> _logSizes = new(StringComparer.OrdinalIgnoreCase);
+    DateTime? _logGrewUtc;
+    DateTime? _gameSeenUtc;
+
     CancellationTokenSource? _stop;
     Task? _watching;
     LogWatcher? _watcher;
@@ -88,6 +100,8 @@ public sealed class MainForm : Form
         _backfill.Click += async (_, _) => await SendPastRaids();
         _preview.Click += async (_, _) => await Preview();
         _tick.Tick += (_, _) => ShowSending();
+        _loggingTimer.Tick += (_, _) => CheckLogging();
+        _loggingTimer.Start();
         FormClosing += OnClosing;
 
         _keyBox.Text = _settings.Key ?? "";
@@ -279,6 +293,7 @@ public sealed class MainForm : Form
         root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
 
@@ -295,6 +310,12 @@ public sealed class MainForm : Form
             Font = new Font("Segoe UI", 16f, FontStyle.Bold)
         });
         root.Controls.Add(header);
+
+        // The warning card keeps its own row: a hidden control would otherwise let the rows below move up into the wrong styles.
+        var warning = new TableLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, ColumnCount = 1, Margin = new Padding(0) };
+        warning.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        warning.Controls.Add(_noLogging);
+        root.Controls.Add(warning);
 
         // 1. Key
         var getKey = Link("Get your key on the DPS page", DpsPage);
@@ -575,6 +596,105 @@ public sealed class MainForm : Form
         Report((_settings.ShareZone ? "Your zone will be shared with the guild while sending." : "Your zone won't be sent, live or in uploads.")
                + (_watcher != null ? " Stop and start sending for it to apply to live sending." : ""));
     }
+
+    // ---------- Is EverQuest logging? ----------
+
+    void CheckLogging()
+    {
+        var games = Process.GetProcessesByName("eqgame");
+        try
+        {
+            if (games.Length == 0)
+            {
+                (_gameSeenUtc, _logGrewUtc) = (null, null);
+                _logSizes.Clear();
+                _noLogging.Visible = false;
+                return;
+            }
+            var now = DateTime.UtcNow;
+            _gameSeenUtc ??= now;
+
+            var path = _folderBox.Text.Trim();
+            var logs = path.Length > 0 ? LogFile.AllAt(path) : [];
+            DateTime? written = null;
+            foreach (var log in logs)
+            {
+                // The size too: Windows can be slow to move the time on a file that's held open.
+                var size = log.Length;
+                if (_logSizes.TryGetValue(log.Path, out var before) && size > before)
+                {
+                    _logGrewUtc = now;
+                }
+                _logSizes[log.Path] = size;
+                if (written is null || log.LastWrittenUtc > written)
+                {
+                    written = log.LastWrittenUtc;
+                }
+            }
+            if (_logGrewUtc > (written ?? DateTime.MinValue))
+            {
+                written = _logGrewUtc;
+            }
+
+            var off = LoggingCheck.LooksOff(StartedUtc(games), written, _gameSeenUtc.Value, now);
+            if (off && !_noLogging.Visible)
+            {
+                Report("EverQuest isn't writing to your log: nothing is being sent. In game, type /log on.");
+                Flash();
+            }
+            else if (!off && _noLogging.Visible)
+            {
+                Report("Your log is being written again.");
+            }
+            _noLogging.Text = "⚠  LOGGING LOOKS OFF: none of your combat is being sent.\r\nIn EverQuest, type  /log on\r\nAlready on? Check the folder under 2. Your logs.";
+            _noLogging.Visible = off;
+        }
+        catch (Exception ex) when (ex is UserError or IOException or UnauthorizedAccessException)
+        {
+            // Can't look just now: the next check will.
+        }
+        finally
+        {
+            foreach (var game in games)
+            {
+                game.Dispose();
+            }
+        }
+    }
+
+    /// <summary>When the earliest running EverQuest started, or null if Windows won't say (it runs as administrator).</summary>
+    static DateTime? StartedUtc(Process[] games)
+    {
+        try
+        {
+            return games.Min(g => g.StartTime.ToUniversalTime());
+        }
+        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>Flashes the taskbar button until the window is looked at: the app is often minimised.</summary>
+    void Flash()
+    {
+        var info = new FlashInfo { Size = (uint)Marshal.SizeOf<FlashInfo>(), Window = Handle, Flags = 2 | 12, Count = uint.MaxValue };
+        FlashWindowEx(ref info);
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct FlashInfo
+    {
+        public uint Size;
+        public IntPtr Window;
+        public uint Flags;
+        public uint Count;
+        public uint Timeout;
+    }
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    static extern bool FlashWindowEx(ref FlashInfo info);
 
     // ---------- 3. Send ----------
 

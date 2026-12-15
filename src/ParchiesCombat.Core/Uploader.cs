@@ -176,6 +176,63 @@ public sealed class Uploader : IDisposable
         }
     }
 
+    public sealed record HpSeen(string Name, int Hp);
+
+    public sealed record HpReport(string Client, string Logger, List<HpSeen> Members);
+
+    /// <summary>
+    /// What this game sees of the raid's hit points, in thousandths, sent the moment it changes. The site agrees
+    /// one value per raider between everyone sending, so many senders don't multiply a hit.
+    /// </summary>
+    public Task SendHpAsync(string logger, List<HpSeen> members, CancellationToken cancel = default) =>
+        PostQuietlyAsync("api/combat/hp", new HpReport(ClientName, logger, members), cancel);
+
+    public sealed record TargetReport(string Client, string Logger, string? Name, int Level, int Class, int Race, int Zone, int SpawnId);
+
+    /// <summary>The NPC the character has targeted (null: none), for the card beside the raid on the site.</summary>
+    public Task SendTargetAsync(string logger, PlayerTarget? target, CancellationToken cancel = default) =>
+        PostQuietlyAsync("api/combat/target", new TargetReport(ClientName, logger, target?.Name, target?.Level ?? 0, target?.Class ?? 0,
+            target?.Race ?? 0, target?.Zone ?? 0, target?.SpawnId ?? 0), cancel);
+
+    /// <summary>A POST the site answers with nothing but a status: a failure becomes a UserError carrying its status code.</summary>
+    async Task PostQuietlyAsync(string path, object body, CancellationToken cancel)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, path);
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _key);
+        request.Headers.Add("X-Parchies-Client", ClientName);
+        request.Content = JsonContent.Create(body, body.GetType(), options: new JsonSerializerOptions(JsonSerializerDefaults.Web));
+        HttpResponseMessage response;
+        try
+        {
+            response = await _http.SendAsync(request, cancel);
+        }
+        catch (HttpRequestException ex)
+        {
+            throw new UserError($"Couldn't reach {_http.BaseAddress}: {ex.Message}");
+        }
+        catch (TaskCanceledException) when (!cancel.IsCancellationRequested)
+        {
+            throw new UserError($"{_http.BaseAddress} took too long to answer.");
+        }
+        using (response)
+        {
+            if (response.IsSuccessStatusCode)
+            {
+                return;
+            }
+            string? message = null;
+            try
+            {
+                message = JsonSerializer.Deserialize<Answer>(await response.Content.ReadAsStringAsync(cancel), new JsonSerializerOptions(JsonSerializerDefaults.Web))?.Message;
+            }
+            catch (JsonException)
+            {
+                // Not JSON: the status code says enough.
+            }
+            throw new UserError(message ?? $"The site answered {(int)response.StatusCode} {response.ReasonPhrase}.", (int)response.StatusCode);
+        }
+    }
+
     public sealed record RaidState(string Client, string Logger, List<RaidMember> Members);
 
     public sealed record RaidAnswer(bool Recording, string Message);

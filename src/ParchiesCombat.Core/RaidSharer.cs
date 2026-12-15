@@ -30,15 +30,34 @@ public sealed class RaidSharer(Uploader uploader, Action<string> report, Func<IE
         public DateTime ChangedAt;
         public string? Sent;
         public DateTime SentAt;
+
+        // Hit points and target, which are sent by the game's own fast loop (see FastAsync), not the 2-second poll.
+        public readonly object FastLock = new();
+        public Dictionary<string, int> Hp = [];
+        public string? HpCharacter;
+        public DateTime HpAtUtc;
+        public PlayerTarget? Target;
+        public string? TargetCharacter;
+        public DateTime TargetChangedUtc;
+        public volatile bool Gone;
     }
+
+    /// <summary>Hit points are sent the moment they change, and all of them this often so the site knows we're still looking.</summary>
+    static readonly TimeSpan HpHeartbeat = TimeSpan.FromSeconds(3);
+
+    /// <summary>A target is sent once it has held this long (tabbing through mobs isn't), and again this often while kept.</summary>
+    static readonly TimeSpan TargetSettle = TimeSpan.FromMilliseconds(400);
+    static readonly TimeSpan TargetRepeat = TimeSpan.FromSeconds(8);
 
     readonly Dictionary<int, Game> _games = [];
     readonly HashSet<int> _noZeal = [];
-    readonly HashSet<string> _refused = new(StringComparer.OrdinalIgnoreCase);
+    readonly System.Collections.Concurrent.ConcurrentDictionary<string, bool> _refused = new(StringComparer.OrdinalIgnoreCase);
     readonly CancellationTokenSource _stop = new();
     readonly Func<IEnumerable<int>> _running = games ?? RunningGames;
     string? _lastAnswer;
     bool _siteCannot;
+    bool _siteCannotHp;
+    bool _siteCannotTarget;
 
     static IEnumerable<int> RunningGames()
     {
@@ -62,7 +81,7 @@ public sealed class RaidSharer(Uploader uploader, Action<string> report, Func<IE
         var now = DateTime.UtcNow;
         foreach (var game in _games.Values)
         {
-            if (game.Raid is not { } raid || now - raid.AtUtc > Current || _refused.Contains(raid.Character))
+            if (game.Raid is not { } raid || now - raid.AtUtc > Current || _refused.ContainsKey(raid.Character))
             {
                 continue;
             }
@@ -102,7 +121,7 @@ public sealed class RaidSharer(Uploader uploader, Action<string> report, Func<IE
         }
         catch (UserError ex) when (ex.StatusCode == 403)
         {
-            _refused.Add(raid.Character);
+            _refused[raid.Character] = true;
             report($"Not sending {raid.Character}'s raid list: {ex.Message}");
         }
         catch (UserError ex) when (ex.StatusCode != 401)
@@ -122,6 +141,7 @@ public sealed class RaidSharer(Uploader uploader, Action<string> report, Func<IE
             {
                 report("Couldn't connect to Zeal in a running game, so its raid list isn't sent.");
             }
+            game.Gone = true;
             _games.Remove(id);
         }
         foreach (var id in running.Where(id => !_games.ContainsKey(id)))
@@ -129,6 +149,7 @@ public sealed class RaidSharer(Uploader uploader, Action<string> report, Func<IE
             var game = new Game();
             _games[id] = game;
             game.Reading = ReadAsync(id, game);
+            _ = FastAsync(game);
         }
     }
 
@@ -137,11 +158,117 @@ public sealed class RaidSharer(Uploader uploader, Action<string> report, Func<IE
         try
         {
             await ZealPipe.ReadAsync(id, () => game.Connected = true,
-                (character, members) => game.Raid = new Seen(character, members, DateTime.UtcNow), _stop.Token);
+                (character, members) =>
+                {
+                    game.Raid = new Seen(character, members, DateTime.UtcNow);
+                    var hp = members.Where(m => m.Hp != null).ToDictionary(m => m.Name, m => m.Hp!.Value, StringComparer.OrdinalIgnoreCase);
+                    lock (game.FastLock)
+                    {
+                        (game.Hp, game.HpCharacter, game.HpAtUtc) = (hp, character, DateTime.UtcNow);
+                    }
+                },
+                _stop.Token,
+                (character, target) =>
+                {
+                    lock (game.FastLock)
+                    {
+                        game.TargetCharacter = character;
+                        if (target != game.Target)
+                        {
+                            (game.Target, game.TargetChangedUtc) = (target, DateTime.UtcNow);
+                        }
+                    }
+                });
         }
         catch (Exception ex) when (ex is IOException or TimeoutException or UnauthorizedAccessException or OperationCanceledException)
         {
             // Tried again at the next poll.
+        }
+    }
+
+    /// <summary>
+    /// The priority lane, looking about ten times a second: any raider's hit points that changed go to the site at once
+    /// (and all of them every few seconds), then the target. One request at a time, so it never piles up behind a
+    /// slow site; the newest values are what is sent.
+    /// </summary>
+    async Task FastAsync(Game game)
+    {
+        var sentHp = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        var lastHpSend = DateTime.MinValue;
+        PlayerTarget? sentTarget = null;
+        var targetSent = false;
+        var lastTargetSend = DateTime.MinValue;
+        var retryAt = DateTime.MinValue;
+        try
+        {
+            while (!game.Gone && !_stop.IsCancellationRequested)
+            {
+                await Task.Delay(100, _stop.Token);
+                var now = DateTime.UtcNow;
+                Dictionary<string, int> hp;
+                string? hpCharacter, targetCharacter;
+                DateTime hpAt, targetChanged;
+                PlayerTarget? target;
+                lock (game.FastLock)
+                {
+                    (hp, hpCharacter, hpAt) = (game.Hp, game.HpCharacter, game.HpAtUtc);
+                    (target, targetCharacter, targetChanged) = (game.Target, game.TargetCharacter, game.TargetChangedUtc);
+                }
+
+                if (!_siteCannotHp && hpCharacter != null && !_refused.ContainsKey(hpCharacter) && now - hpAt <= Current && hp.Count > 0)
+                {
+                    var changed = hp.Where(h => !sentHp.TryGetValue(h.Key, out var old) || old != h.Value).ToList();
+                    var beat = now - lastHpSend >= HpHeartbeat;
+                    if (changed.Count > 0 || beat)
+                    {
+                        var send = (beat ? hp : changed.ToDictionary(c => c.Key, c => c.Value)).Select(h => new Uploader.HpSeen(h.Key, h.Value)).ToList();
+                        lastHpSend = now;
+                        foreach (var h in hp)
+                        {
+                            sentHp[h.Key] = h.Value;
+                        }
+                        try
+                        {
+                            await uploader.SendHpAsync(hpCharacter, send, _stop.Token);
+                        }
+                        catch (UserError ex) when (ex.StatusCode == 404)
+                        {
+                            _siteCannotHp = true;
+                        }
+                        catch (UserError)
+                        {
+                            // Sent again at the next change or heartbeat.
+                        }
+                    }
+                }
+
+                if (!_siteCannotTarget && targetCharacter != null && !_refused.ContainsKey(targetCharacter))
+                {
+                    var settled = now - targetChanged >= TargetSettle;
+                    var due = target != sentTarget || !targetSent ? settled : target != null && now - lastTargetSend >= TargetRepeat;
+                    // Nothing to say before there has ever been a target: only a clear after one.
+                    if (due && now >= retryAt && !(target == null && !targetSent))
+                    {
+                        (sentTarget, targetSent, lastTargetSend) = (target, target != null, now);
+                        try
+                        {
+                            await uploader.SendTargetAsync(targetCharacter, target, _stop.Token);
+                        }
+                        catch (UserError ex) when (ex.StatusCode == 404)
+                        {
+                            _siteCannotTarget = true;
+                        }
+                        catch (UserError)
+                        {
+                            (targetSent, retryAt) = (false, now.AddSeconds(5));
+                        }
+                    }
+                }
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // Stopping.
         }
     }
 

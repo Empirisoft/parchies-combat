@@ -157,3 +157,25 @@ zone line above, which must match whole (a zone name has only letters, digits, s
   The site has to check that hits are believable (per verb and level), not just confirmed.
 - Your own spells appear in your log as `nonmelee` with no caster; everyone else's log names you. The site pairs
   them by time, target and amount. (Clients before 0.3.0 sent no named non-melee at all.)
+
+## Hit points and target (from 0.10.0, with Zeal)
+
+Both need Zeal; hit points also need `/pipeverbose on` in game. Same key and `logger` rules as uploads.
+
+```
+POST /api/combat/hp
+{ "client": "...", "logger": "Hogfather", "members": [ { "name": "Bob", "hp": 640 } ] }
+```
+
+`hp` is the raider's hit points in thousandths of their maximum. Sent the moment any value changes, and all of them
+every 3 seconds. Many clients see the same hit: the site keeps the lowest value among the clients heard from in the
+last 8 seconds and pulses a raider once when that falls, so reports are never added up. Answer: 204.
+
+```
+POST /api/combat/target
+{ "client": "...", "logger": "Hogfather", "name": "Lord_Nagafen", "level": 55, "class": 1, "race": 49, "zone": 32, "spawnId": 1234 }
+```
+
+The NPC the character has targeted, once it has been held for 0.4 seconds and every 8 seconds while kept; an empty
+`name` clears it. Players and corpses are never sent. The site looks the mob up on PQDI. Nothing else from Zeal's
+player message (position, pet and so on) is read.

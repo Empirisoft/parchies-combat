@@ -59,6 +59,7 @@ Don't take our word for it:
 4. Paste your key and press **Save key**.
 5. Check **Your logs**: the app finds your EverQuest folder and lists its logs. Use **Folder…** to pick another
    folder, or **Log file…** to send just one log. No logs? Type `/log on` in game and leave it on.
+   If EverQuest is running and your log isn't being written, the app shows a yellow warning and flashes in the taskbar.
 6. Press **Start sending**. New combat is sent every 30 seconds while you play. From then on the app starts
    sending by itself whenever it opens; tick **Start with Windows** and you never have to think about it.
 7. Once, press **Send past raid nights…** to send your old raids (see below). **Preview what would be sent…** shows
@@ -71,8 +72,10 @@ time span again replaces what you sent before, so nothing is ever counted twice.
 
 If you play with [Zeal](https://github.com/CoastalRedwood/Zeal), the app also sends who is in your raid (names,
 levels, classes and raid groups) while you're in one. Parchies keeps tonight's roster by it and takes a raid tick every half
-hour, so nobody has to push raid dumps by hand. Zeal's feed also carries chat: the app reads only the raid list
-out of it and drops everything else unread.
+hour, so nobody has to push raid dumps by hand. With `/pipeverbose on` in game, it also sends your raid's hit
+points the moment they change (the site shows a red pulse on a pig who is hit, and an HP bar), and the mob you have
+targeted (the site shows it with what PQDI knows of it). Zeal's feed also carries chat and your position: the app
+reads only the raid list (with hit points) and your NPC target out of it, and drops everything else unread.
 
 ### Past raid nights
 
